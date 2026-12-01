@@ -87,8 +87,8 @@ class AuthBridge(
 
     /**
      * Forward Facebook SDK activity results from MainActivity.
-     * Required for NATIVE_WITH_FALLBACK when the Facebook app returns via
-     * the legacy startActivityForResult path on older devices.
+     * Required when the Facebook app / Custom Tab returns via the legacy
+     * startActivityForResult path on older devices.
      */
     fun onFacebookActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         facebookCallbackManager.onActivityResult(requestCode, resultCode, data)
@@ -312,12 +312,12 @@ class AuthBridge(
                     "facebookKeyHash=${fbKeyHash ?: "unknown"} cbId=$cbId",
             )
             LoginManager.getInstance().apply {
-                // NATIVE_WITH_FALLBACK: uses the Facebook app's native account picker
-                // (same overlay-dialog UX as Google Sign-In) when the app is installed,
-                // and falls back to a Chrome Custom Tab only when it is not.
-                // DIALOG_ONLY was changed in Facebook SDK v16+ to always open a
-                // Chrome Custom Tab, making login feel like an external browser switch.
-                setLoginBehavior(LoginBehavior.NATIVE_WITH_FALLBACK)
+                // DIALOG_ONLY (matches AmyNestApp init): disables GetToken silent SSO.
+                // NATIVE_WITH_FALLBACK enables GetTokenLoginMethodHandler, which can
+                // complete with Parent A's Facebook app token without any UI after
+                // AmyNest sign-out on a shared tablet (FB app still authorized).
+                // Katana / Custom Tab still present an interactive confirmation.
+                setLoginBehavior(LoginBehavior.DIALOG_ONLY)
                 logInWithReadPermissions(
                     activity as ActivityResultRegistryOwner,
                     facebookCallbackManager,

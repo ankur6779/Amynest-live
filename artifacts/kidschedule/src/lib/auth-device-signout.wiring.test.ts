@@ -18,6 +18,20 @@ describe("sign-out and account-switch device wiring", () => {
     expect(signOutIdx).toBeGreaterThan(releaseIdx);
     expect(src).toMatch(/resetNativeBillingIdentity/);
     expect(src).toMatch(/clearUserSessionCaches/);
+    expect(src).toMatch(/signOutGoogleViaNativeBridge/);
+    expect(src).toMatch(/signOutFacebookViaNativeBridge/);
+  });
+
+  it("Android AuthBridge disables Facebook GetToken silent SSO (DIALOG_ONLY)", () => {
+    const authBridge = readFileSync(
+      join(dir, "../../../../android/app/src/main/kotlin/com/amynest/app/AuthBridge.kt"),
+      "utf8",
+    );
+    expect(authBridge).toMatch(/setLoginBehavior\(LoginBehavior\.DIALOG_ONLY\)/);
+    expect(authBridge).not.toMatch(/setLoginBehavior\(LoginBehavior\.NATIVE_WITH_FALLBACK\)/);
+    const nativeAuth = read("./native-auth.ts");
+    expect(nativeAuth).toMatch(/export async function signOutFacebookViaNativeBridge/);
+    expect(nativeAuth).toMatch(/action:\s*"signOutFacebook"/);
   });
 
   it("re-registers the installation when the authenticated uid changes", () => {

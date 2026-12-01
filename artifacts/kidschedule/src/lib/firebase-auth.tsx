@@ -157,6 +157,14 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
     // device cannot inherit the previous user's premium entitlements. Fire and
     // forget — never block sign-out on the billing bridge.
     void resetNativeBillingIdentity();
+    // Play WebView: clear GoogleSignInClient + Facebook LoginManager sessions so
+    // the next parent on a shared tablet cannot silently reuse Parent A's OAuth.
+    void import("@/lib/native-auth").then(
+      ({ signOutGoogleViaNativeBridge, signOutFacebookViaNativeBridge }) => {
+        void signOutGoogleViaNativeBridge();
+        void signOutFacebookViaNativeBridge();
+      },
+    );
     resetOnboardingFetchLock();
     if (opts?.redirectUrl && typeof window !== "undefined") {
       window.location.href = opts.redirectUrl;
