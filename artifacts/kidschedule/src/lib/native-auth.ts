@@ -335,6 +335,13 @@ export async function signOutGoogleViaNativeBridge(): Promise<void> {
   await callAsync(bridge, { action: "signOutGoogle" }, 10_000);
 }
 
+/** Best-effort Facebook LoginManager.logOut via AuthBridge (shared-device defense). */
+export async function signOutFacebookViaNativeBridge(): Promise<void> {
+  const bridge = await waitForAuthBridge(5_000);
+  if (!bridge) return;
+  await callAsync(bridge, { action: "signOutFacebook" }, 10_000);
+}
+
 export async function clearPendingNativeGoogleAuth(): Promise<void> {
   const bridge = await waitForAuthBridge(3_000);
   if (!bridge) return;

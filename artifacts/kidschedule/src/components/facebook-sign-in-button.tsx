@@ -65,7 +65,7 @@ export function FacebookSignInButton({ onError, className }: Props) {
     } catch (err: unknown) {
       logFirebaseAuthError("facebook:sign-in", err);
       const code = (err as { code?: string })?.code ?? "";
-      // On Android, NATIVE_WITH_FALLBACK transitions to Facebook app / Custom Tab.
+      // On Android, DIALOG_ONLY may transition to Facebook app (Katana) / Custom Tab.
       // The component will receive amynest-oauth-resume when the user returns.
       if (isNativeAmyNestAndroidWrapper() && code !== "auth/popup-closed-by-user" &&
           code !== "app/facebook-bridge-unavailable") {

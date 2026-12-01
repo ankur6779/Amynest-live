@@ -55,10 +55,11 @@ function clearNativeImeInset() {
 // a mocked height so the baseline is set at a known value.
 
 // ── Bug 1: Facebook login behavior ───────────────────────────────────────────
-// The Kotlin change (LoginBehavior.NATIVE_WITH_FALLBACK) cannot be unit-tested
-// from the web layer. We verify the web-side bridge contract: when the native
-// bridge is unavailable, bootstrapPendingFacebookSignIn returns false and the
-// button does NOT get stuck in awaitingReturn state.
+// AuthBridge LoginBehavior is asserted in auth-device-signout.wiring.test.ts
+// (DIALOG_ONLY — GetToken silent SSO disabled). Here we verify the web-side
+// bridge contract: when the native bridge is unavailable,
+// bootstrapPendingFacebookSignIn returns false and the button does NOT get
+// stuck in awaitingReturn state.
 
 describe("Bug 1 — Facebook bridge contract", () => {
   // Firebase module initialization can take > 1 s when running alongside the full suite.
