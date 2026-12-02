@@ -148,6 +148,24 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
     }
     const { clearUserSessionCaches } = await import("@/lib/user-session-cache");
     clearUserSessionCaches();
+    // Clear native OAuth sessions / pending tokens so the next parent on a
+    // shared tablet cannot silently reuse Parent A's Google/Facebook credentials.
+    // Fire-and-forget — never block Firebase sign-out on the AuthBridge.
+    void import("@/lib/native-auth")
+      .then(
+        ({
+          signOutGoogleViaNativeBridge,
+          signOutFacebookViaNativeBridge,
+          clearPendingNativeGoogleAuth,
+          clearPendingNativeFacebookAuth,
+        }) => {
+          void signOutGoogleViaNativeBridge().catch(() => {});
+          void signOutFacebookViaNativeBridge().catch(() => {});
+          void clearPendingNativeGoogleAuth().catch(() => {});
+          void clearPendingNativeFacebookAuth().catch(() => {});
+        },
+      )
+      .catch(() => {});
     try {
       await fbSignOut(getFirebaseAuth());
     } catch (err) {

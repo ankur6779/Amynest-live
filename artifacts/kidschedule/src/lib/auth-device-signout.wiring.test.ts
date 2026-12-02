@@ -20,6 +20,37 @@ describe("sign-out and account-switch device wiring", () => {
     expect(src).toMatch(/clearUserSessionCaches/);
   });
 
+  it("clears Android AuthBridge Google/Facebook sessions on AmyNest sign-out", () => {
+    const src = read("./firebase-auth.tsx");
+    expect(src).toMatch(/signOutGoogleViaNativeBridge/);
+    expect(src).toMatch(/signOutFacebookViaNativeBridge/);
+    expect(src).toMatch(/clearPendingNativeGoogleAuth/);
+    expect(src).toMatch(/clearPendingNativeFacebookAuth/);
+    const native = read("./native-auth.ts");
+    expect(native).toMatch(/action:\s*"signOutGoogle"/);
+    expect(native).toMatch(/action:\s*"signOutFacebook"/);
+  });
+
+  it("AuthBridge clears sticky Google account before launching signInIntent", () => {
+    const kotlin = readFileSync(
+      join(dir, "../../../../android/app/src/main/kotlin/com/amynest/app/AuthBridge.kt"),
+      "utf8",
+    );
+    const signInFn = kotlin.indexOf("private fun signInWithGoogle");
+    expect(signInFn).toBeGreaterThan(0);
+    const nextFn = kotlin.indexOf("private fun signOutGoogle", signInFn);
+    const body = kotlin.slice(signInFn, nextFn > 0 ? nextFn : undefined);
+    expect(body).toMatch(/client\.signOut\(\)/);
+    expect(body).toMatch(/signInIntent/);
+    expect(body.indexOf("client.signOut()")).toBeLessThan(body.indexOf("signInIntent"));
+    expect(body).toMatch(/clearPendingGoogleAuth/);
+    // clearPendingGoogleAuth removes KEY_PENDING_SIGN_IN_CB_ID — must run
+    // before persistPendingSignInCbId or picker process-death loses the cb.
+    expect(body.indexOf("clearPendingGoogleAuth")).toBeLessThan(
+      body.indexOf("persistPendingSignInCbId"),
+    );
+  });
+
   it("re-registers the installation when the authenticated uid changes", () => {
     const src = read("../contexts/device-registration-context.tsx");
     expect(src).toMatch(/const \{ isSignedIn, userId \} = useAuth\(\)/);

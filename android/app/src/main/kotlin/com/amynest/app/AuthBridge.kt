@@ -248,10 +248,37 @@ class AuthBridge(
 
         try {
             val client = ensureGoogleClient(activity)
+            // Drop any stale pending idToken from a prior incomplete OAuth BEFORE
+            // persisting this attempt's cbId. clearPendingGoogleAuth also removes
+            // KEY_PENDING_SIGN_IN_CB_ID, so it must run first or process-death
+            // resume during the account picker loses the in-flight callback.
+            clearPendingGoogleAuth(activity)
             pendingSignInReply = replyProxy to cbId
             persistPendingSignInCbId(activity, cbId)
-            Log.i(TAG, "Launching native Google account picker package=${activity.packageName} cbId=$cbId")
-            launcher.invoke(client.signInIntent)
+            // Clear any previously selected Google account before launching the
+            // picker. Without this, GoogleSignInClient.getSignInIntent reuses the
+            // last account (often with no chooser) after AmyNest Firebase sign-out,
+            // so Parent B on a shared tablet silently opens Parent A's session.
+            // Google's signOut() docs: clears the cached selection so the next
+            // sign-in requires picking an account again.
+            Log.i(TAG, "Clearing sticky Google account then launching picker package=${activity.packageName} cbId=$cbId")
+            client.signOut().addOnCompleteListener { task ->
+                if (!task.isSuccessful) {
+                    Log.w(TAG, "GoogleSignInClient.signOut before picker failed — launching anyway", task.exception)
+                }
+                try {
+                    if (pendingSignInReply?.second != cbId) {
+                        Log.w(TAG, "Google sign-in superseded before picker launch cbId=$cbId")
+                        return@addOnCompleteListener
+                    }
+                    launcher.invoke(client.signInIntent)
+                } catch (t: Throwable) {
+                    pendingSignInReply = null
+                    clearPendingSignInCbId(activity)
+                    Log.e(TAG, "Failed to launch Google sign-in after signOut", t)
+                    resolveError(replyProxy, cbId, t.message ?: "google_sign_in_launch_failed")
+                }
+            }
         } catch (t: Throwable) {
             pendingSignInReply = null
             Log.e(TAG, "Failed to launch Google sign-in", t)

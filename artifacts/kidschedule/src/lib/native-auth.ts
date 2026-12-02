@@ -537,3 +537,9 @@ export async function clearPendingNativeFacebookAuth(): Promise<void> {
   if (!bridge) return;
   await callAsync(bridge, { action: "clearPendingFacebookAuth" }, 5_000);
 }
+
+export async function signOutFacebookViaNativeBridge(): Promise<void> {
+  const bridge = await waitForAuthBridge(5_000);
+  if (!bridge) return;
+  await callAsync(bridge, { action: "signOutFacebook" }, 10_000);
+}
