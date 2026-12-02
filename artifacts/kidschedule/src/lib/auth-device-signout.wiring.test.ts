@@ -44,6 +44,11 @@ describe("sign-out and account-switch device wiring", () => {
     expect(body).toMatch(/signInIntent/);
     expect(body.indexOf("client.signOut()")).toBeLessThan(body.indexOf("signInIntent"));
     expect(body).toMatch(/clearPendingGoogleAuth/);
+    // clearPendingGoogleAuth removes KEY_PENDING_SIGN_IN_CB_ID — must run
+    // before persistPendingSignInCbId or picker process-death loses the cb.
+    expect(body.indexOf("clearPendingGoogleAuth")).toBeLessThan(
+      body.indexOf("persistPendingSignInCbId"),
+    );
   });
 
   it("re-registers the installation when the authenticated uid changes", () => {

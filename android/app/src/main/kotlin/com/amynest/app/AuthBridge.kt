@@ -248,6 +248,11 @@ class AuthBridge(
 
         try {
             val client = ensureGoogleClient(activity)
+            // Drop any stale pending idToken from a prior incomplete OAuth BEFORE
+            // persisting this attempt's cbId. clearPendingGoogleAuth also removes
+            // KEY_PENDING_SIGN_IN_CB_ID, so it must run first or process-death
+            // resume during the account picker loses the in-flight callback.
+            clearPendingGoogleAuth(activity)
             pendingSignInReply = replyProxy to cbId
             persistPendingSignInCbId(activity, cbId)
             // Clear any previously selected Google account before launching the
@@ -256,7 +261,6 @@ class AuthBridge(
             // so Parent B on a shared tablet silently opens Parent A's session.
             // Google's signOut() docs: clears the cached selection so the next
             // sign-in requires picking an account again.
-            clearPendingGoogleAuth(activity)
             Log.i(TAG, "Clearing sticky Google account then launching picker package=${activity.packageName} cbId=$cbId")
             client.signOut().addOnCompleteListener { task ->
                 if (!task.isSuccessful) {
