@@ -39,12 +39,20 @@ export function enqueueStaticAudioGeneration(
   mode: StaticAudioMode,
   hash?: string,
   priority = 25,
+  /**
+   * Reporting / owning user for daily tts_generation quota.
+   * Client-driven POST /static-audio/missing must pass the auth userId so
+   * generateOpenAiTts asserts FREE50/PREMIUM500. Catalog/hash-miss regen may
+   * omit this (stamped as "system") — those texts are index/registry bounded.
+   */
+  userId?: string,
 ): void {
   const trimmed = text.trim();
   if (!trimmed) return;
 
   const resolvedHash = hash ?? getStaticAudioHash(trimmed, mode);
   const jobId = staticAudioJobId(resolvedHash);
+  const jobUserId = userId?.trim() || "system";
 
   void (async () => {
     if (await isStaticAudioJobActive(jobId)) {
@@ -61,7 +69,7 @@ export function enqueueStaticAudioGeneration(
 
     const enqueued = await enqueueAiJob(
       "static-audio.generate",
-      "system",
+      jobUserId,
       wrapJobInput("static-audio/generate", {
         text: trimmed,
         mode,
