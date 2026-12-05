@@ -177,7 +177,11 @@ staticAudioAuthRouter.post("/static-audio/missing", async (req, res): Promise<vo
     if (parsedKey) {
       const text = extractTextFromMissingKey(trimmed);
       const priority = parsed.data.priorities?.[trimmed] ?? 25;
-      if (text) enqueueStaticAudioGeneration(text, parsedKey.mode, undefined, priority);
+      // Stamp the reporting user — extractTextFromMissingKey trusts client text
+      // after `mode:`; without userId the worker skips tts_generation quota.
+      if (text) {
+        enqueueStaticAudioGeneration(text, parsedKey.mode, undefined, priority, userId);
+      }
     }
   }
 
