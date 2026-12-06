@@ -29,11 +29,19 @@ export type AnalyticsIngestContext = {
   appVersion?: string;
 };
 
+export type AnalyticsRejectionIssue = {
+  name: string;
+  reason: "unknown_event" | "invalid_props" | "too_large";
+  paths: string[];
+};
+
 export type AnalyticsIngestSummary = {
   received: number;
   accepted: number;
   rejected: number;
   byReason: { unknown_event: number; invalid_props: number; too_large: number };
+  /** Paths and codes only. Property values are not returned. */
+  issues: AnalyticsRejectionIssue[];
 };
 
 /**
@@ -48,6 +56,7 @@ const quality = {
   rejectedInvalidProps: 0,
   rejectedTooLarge: 0,
   unknownEventNames: new Map<string, number>(),
+  recentInvalidProps: [] as AnalyticsRejectionIssue[],
 };
 
 function bump(map: Map<string, number>, key: string): void {
@@ -74,6 +83,7 @@ export async function ingestAnalyticsEvents(
     accepted: 0,
     rejected: 0,
     byReason: { unknown_event: 0, invalid_props: 0, too_large: 0 },
+    issues: [],
   };
 
   const rows: InsertAnalyticsEvent[] = [];
@@ -122,6 +132,20 @@ export async function ingestAnalyticsEvents(
       } else {
         summary.byReason.invalid_props++;
         quality.rejectedInvalidProps++;
+        const issue: AnalyticsRejectionIssue = {
+          name: String(ev.name).slice(0, 64),
+          reason: "invalid_props",
+          paths: (result.errors ?? []).slice(0, 8),
+        };
+        summary.issues.push(issue);
+        quality.recentInvalidProps.push(issue);
+        if (quality.recentInvalidProps.length > 20) {
+          quality.recentInvalidProps.splice(0, quality.recentInvalidProps.length - 20);
+        }
+        logger.warn(
+          { evt: "analytics.invalid_props", eventName: issue.name, paths: issue.paths },
+          "analytics event rejected for invalid props",
+        );
       }
       continue;
     }
@@ -186,6 +210,7 @@ export type AnalyticsQualitySnapshot = {
   rejected: { unknownEvent: number; invalidProps: number; tooLarge: number };
   invalidRate: number;
   topUnknownEventNames: Array<{ name: string; count: number }>;
+  recentInvalidProps: AnalyticsRejectionIssue[];
 };
 
 export function getAnalyticsQuality(): AnalyticsQualitySnapshot {
@@ -209,6 +234,7 @@ export function getAnalyticsQuality(): AnalyticsQualitySnapshot {
     },
     invalidRate: total === 0 ? 0 : Math.round((rejected / total) * 1000) / 1000,
     topUnknownEventNames,
+    recentInvalidProps: quality.recentInvalidProps.slice(-20),
   };
 }
 
@@ -220,4 +246,5 @@ export function resetAnalyticsQuality(): void {
   quality.rejectedInvalidProps = 0;
   quality.rejectedTooLarge = 0;
   quality.unknownEventNames.clear();
+  quality.recentInvalidProps = [];
 }

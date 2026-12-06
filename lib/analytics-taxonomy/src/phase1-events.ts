@@ -112,7 +112,12 @@ export const PHASE1_EVENT_PROP_SCHEMAS = {
     country: z.string().max(8).optional(),
     child_age_band: z.string().max(32).optional(),
     education_stage: z.string().max(64).optional(),
-    child_age_years: z.number().optional(),
+    child_age_years: z.preprocess((value) => {
+      if (typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value.trim())) {
+        return Number(value.trim());
+      }
+      return value;
+    }, z.number().optional()),
   }),
   growth_funnel_event: z.object({
     step: z.string().max(64),
