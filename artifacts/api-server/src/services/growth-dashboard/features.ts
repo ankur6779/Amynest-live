@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import type { FeatureMetric, GrowthTimeRange } from "./types.js";
-import { ANALYTICS_NOISE_FILTER, pctChange, pctRate, rowNum } from "./sqlHelpers.js";
+import { ANALYTICS_NOISE_FILTER, SAFE_DURATION_MS_SQL, pctChange, pctRate, rowNum } from "./sqlHelpers.js";
 
 const FEATURE_DEFS: Array<{
   key: string;
@@ -93,7 +93,7 @@ async function featureCounts(
       count(DISTINCT user_id)::int AS dau,
       count(DISTINCT user_id) FILTER (WHERE event_name IN (${sql.raw(completes)}))::int AS completed,
       count(*)::int AS opens,
-      avg((props->>'duration_ms')::numeric) FILTER (
+      avg(${sql.raw(SAFE_DURATION_MS_SQL)}) FILTER (
         WHERE props ? 'duration_ms' AND event_name IN (${sql.raw(completes)})
       )::float AS avg_ms,
       (SELECT count(*)::int FROM repeats) AS repeat_users

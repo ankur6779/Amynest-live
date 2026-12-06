@@ -4,6 +4,27 @@ import type { GrowthTimeRange } from "./types.js";
 /** Exclude server-side device header noise from user-centric metrics. */
 export const ANALYTICS_NOISE_FILTER = sql`event_name != 'device_header_missing'`;
 
+/**
+ * Numeric cast that ignores non-numeric duration_ms values.
+ * A bare ::numeric throws and turns the whole dashboard request into a 500.
+ */
+export const SAFE_DURATION_MS_SQL =
+  "CASE WHEN (props->>'duration_ms') ~ '^[0-9]+([.][0-9]+)?$' THEN (props->>'duration_ms')::numeric ELSE NULL END";
+
+/**
+ * Earliest timestamp a dashboard query must read to keep DAU, previous-period,
+ * WAU, and MAU filters identical. Does not apply to first-ever-event queries.
+ */
+export function analyticsCoverageStart(range: {
+  previousStart: Date;
+  end: Date;
+}): Date {
+  const mauStart = new Date(range.end.getTime() - 30 * 24 * 60 * 60 * 1000);
+  return range.previousStart.getTime() <= mauStart.getTime()
+    ? range.previousStart
+    : mauStart;
+}
+
 export function rangeFilter(column: ReturnType<typeof sql>, range: GrowthTimeRange) {
   return sql`${column} >= ${range.start.toISOString()}::timestamptz AND ${column} <= ${range.end.toISOString()}::timestamptz`;
 }
