@@ -192,6 +192,10 @@ describe("real Play purchase entitlement sync — source contracts", () => {
     assert.match(route, /"TRANSFER"/);
     assert.match(route, /onConflictDoNothing/);
     assert.match(route, /revenuecatWebhookEventsTable\.eventId/);
+    // Failed/stale claims must reprocess — never blind-ACK duplicate:true.
+    assert.match(route, /decideDuplicateRevenueCatWebhook/);
+    assert.match(route, /webhook_still_processing/);
+    assert.match(route, /subscription\.rc_webhook_reprocess/);
   });
 
   it("GET /subscription does not pull RevenueCat for first-time free rows", () => {

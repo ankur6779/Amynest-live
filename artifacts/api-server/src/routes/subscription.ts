@@ -39,6 +39,7 @@ import {
   classifyRevenueCatWebhook,
   redactRevenueCatWebhookPayload,
 } from "../services/revenueCatWebhookClassification.js";
+import { decideDuplicateRevenueCatWebhook } from "../services/revenueCatWebhookClaim.js";
 import {
   recoverPremiumOwnerForAuth,
   resolveSubscriptionOwnerUserId,
@@ -424,6 +425,10 @@ router.post("/subscription/webhook", asyncRoute(async (req, res): Promise<void> 
   const eventId = event.id ?? event.transaction_id ?? `${event.type}:${rawRevenueCatUserId}:${event.expiration_at_ms ?? "na"}`;
   const eventAt = event.event_timestamp_ms ? new Date(event.event_timestamp_ms) : new Date();
 
+  // Claim is committed before apply (RC sync needs network I/O, unlike the
+  // Razorpay claim+mutate single TX). On conflict we must NOT blind-ACK:
+  // a failed/crashed first attempt leaves failed|pending and RC retries would
+  // otherwise get duplicate:true forever — dropping paid unlock / expiration.
   const inserted = await db
     .insert(revenuecatWebhookEventsTable)
     .values({
@@ -440,8 +445,48 @@ router.post("/subscription/webhook", asyncRoute(async (req, res): Promise<void> 
     .returning({ eventId: revenuecatWebhookEventsTable.eventId });
 
   if (inserted.length === 0) {
-    res.json({ ok: true, duplicate: true, eventId });
-    return;
+    const existing = await db
+      .select({
+        processingStatus: revenuecatWebhookEventsTable.processingStatus,
+        receivedAt: revenuecatWebhookEventsTable.receivedAt,
+      })
+      .from(revenuecatWebhookEventsTable)
+      .where(eq(revenuecatWebhookEventsTable.eventId, eventId))
+      .limit(1);
+    const row = existing[0];
+    if (!row) {
+      res.json({ ok: true, duplicate: true, eventId });
+      return;
+    }
+    const decision = decideDuplicateRevenueCatWebhook({
+      processingStatus: row.processingStatus,
+      receivedAtMs: row.receivedAt.getTime(),
+      nowMs: Date.now(),
+    });
+    if (decision === "duplicate") {
+      res.json({ ok: true, duplicate: true, eventId });
+      return;
+    }
+    if (decision === "retry_later") {
+      res.status(503).json({ error: "webhook_still_processing", eventId });
+      return;
+    }
+    await db
+      .update(revenuecatWebhookEventsTable)
+      .set({
+        processingStatus: "pending",
+        processingError: null,
+        processedAt: null,
+      })
+      .where(eq(revenuecatWebhookEventsTable.eventId, eventId));
+    logger.warn(
+      {
+        evt: "subscription.rc_webhook_reprocess",
+        eventId,
+        priorStatus: row.processingStatus,
+      },
+      "Reprocessing RevenueCat webhook after failed/stale claim",
+    );
   }
 
   const supportedEvents = new Set([
