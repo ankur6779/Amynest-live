@@ -6,6 +6,7 @@ import {
 import { clearRefreshCompleteFlag } from "@/lib/refresh-orchestrator";
 import { trackStartupEvent } from "@/lib/startup-orchestrator";
 import { trackStartupFunnel } from "@/lib/startup-funnel";
+import { isStartupSurfaceBlank } from "@/lib/startup-failure-classification";
 import {
   collectStartupDiagnostics,
   diagnosticsToTelemetry,
@@ -99,9 +100,13 @@ export function StartupWatchdogGate({ children }: { children: ReactNode }) {
       trackStartupFunnel("startup_timeout", {
         meta: { source: "startup_watchdog_gate" },
       });
-      trackStartupFunnel("blank_screen_detected", {
-        meta: { source: "startup_watchdog_gate" },
-      });
+      const visibleText =
+        typeof document !== "undefined" ? (document.body?.innerText ?? "") : "";
+      if (isStartupSurfaceBlank(visibleText)) {
+        trackStartupFunnel("blank_screen_detected", {
+          meta: { source: "startup_watchdog_gate", surface: "empty" },
+        });
+      }
 
       forceDismissHtmlSplash();
       setTripped(true);

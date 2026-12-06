@@ -7,6 +7,7 @@ import {
 import { installProductionCrashOverlay } from "@/lib/production-crash-overlay";
 import { isBenignRuntimeError } from "@/lib/runtime-crash-policy";
 import { trackStartupFunnelFailure } from "@/lib/startup-funnel";
+import { shouldRecordStartupJavascriptException } from "@/lib/startup-failure-classification";
 
 const TAG = "[amynest:boot]";
 
@@ -64,11 +65,14 @@ export function installGlobalErrorHandlers(): void {
       .join(" | ");
     logCrashError(err, `boot:${detail}`);
     recordError("window.onerror", msg, detail);
-    trackStartupFunnelFailure("javascript_exception", event.error ?? msg, {
-      failureFile: event.filename,
-      failureLine: event.lineno ?? undefined,
-    });
-    event.preventDefault();
+    const appCoreReady =
+      (window as Window & { __amynestAppCoreReady?: boolean }).__amynestAppCoreReady === true;
+    if (shouldRecordStartupJavascriptException(appCoreReady)) {
+      trackStartupFunnelFailure("javascript_exception", event.error ?? msg, {
+        failureFile: event.filename,
+        failureLine: event.lineno ?? undefined,
+      });
+    }
   });
 
   window.addEventListener("unhandledrejection", (event) => {
@@ -79,8 +83,11 @@ export function installGlobalErrorHandlers(): void {
     const msg = formatUnknown(event.reason);
     logCrashError(event.reason, "boot:unhandledrejection");
     recordError("unhandledrejection", msg);
-    trackStartupFunnelFailure("javascript_exception", event.reason ?? msg);
-    event.preventDefault();
+    const appCoreReady =
+      (window as Window & { __amynestAppCoreReady?: boolean }).__amynestAppCoreReady === true;
+    if (shouldRecordStartupJavascriptException(appCoreReady)) {
+      trackStartupFunnelFailure("javascript_exception", event.reason ?? msg);
+    }
   });
 
   const originalError = console.error.bind(console);
