@@ -137,6 +137,12 @@ export type RegressionCandidate = {
 export type CrashHeatmap = {
   generatedAt: string;
   window: "24h" | "7d" | "30d";
+  /** UTC start of this window. Separate from the 7d and 30d starts. */
+  windowStart: string;
+  /** Rows inside this window, including rows outside the top-N lists. */
+  eventCount: number;
+  earliest: string | null;
+  latest: string | null;
   components: Array<{ name: string; count: number }>;
   routes: Array<{ name: string; count: number }>;
   hooks: Array<{ name: string; count: number }>;

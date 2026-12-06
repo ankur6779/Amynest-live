@@ -57,6 +57,7 @@ export const analyticsEventsTable = pgTable(
       t.eventCategory,
       t.serverTs,
     ),
+    serverTsIdx: index("analytics_events_server_ts_idx").on(t.serverTs),
   }),
 );
 

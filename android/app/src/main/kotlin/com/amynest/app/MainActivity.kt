@@ -430,6 +430,38 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private fun showMainFrameFailurePage(view: WebView, reason: String) {
+        val safeReason = reason.replace(Regex("[^a-zA-Z0-9_:-]"), "").take(48)
+        val html = """
+            <!doctype html>
+            <html>
+            <head>
+              <meta name="viewport" content="width=device-width,initial-scale=1">
+              <title>AmyNest</title>
+            </head>
+            <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#f8fafc;font-family:sans-serif;padding:24px">
+              <div style="max-width:360px">
+                <h1 style="font-size:22px;margin:0 0 12px">AmyNest could not open</h1>
+                <p style="line-height:1.45">The page did not finish loading. Check the connection and try again.</p>
+                <button onclick="location.href='$BASE_URL'" style="margin-top:16px;padding:12px 16px;border:0;border-radius:12px;background:#38bdf8;color:#0f172a;font-weight:700">Try again</button>
+                <p style="opacity:.55;font-size:12px;margin-top:16px">$safeReason</p>
+              </div>
+            </body>
+            </html>
+        """.trimIndent()
+        view.loadDataWithBaseURL(BASE_URL, html, "text/html", "utf-8", null)
+    }
+
+    /** One automatic activity recreate per minute. A second crash shows the failure page. */
+    private fun rendererRecoveryAllowed(): Boolean {
+        val prefs = getSharedPreferences("amynest_startup", MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val last = prefs.getLong("render_gone_at", 0L)
+        if (now - last < 60_000L) return false
+        prefs.edit().putLong("render_gone_at", now).apply()
+        return true
+    }
+
     // ── WebView configuration ────────────────────────────────────────────────
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -502,7 +534,26 @@ class MainActivity : AppCompatActivity() {
                     if (code == android.webkit.WebViewClient.ERROR_HOST_LOOKUP) {
                         injectStartupFunnelEvent(view, "dns_failure", """{"description":${JSONObject.quote(desc)}}""")
                     }
+                    showMainFrameFailurePage(view, "webview_error_$code")
                 }
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: android.webkit.RenderProcessGoneDetail,
+            ): Boolean {
+                Log.e(TAG, "WebView renderer gone didCrash=${detail.didCrash()}")
+                (view.parent as? android.view.ViewGroup)?.removeView(view)
+                view.destroy()
+                if (rendererRecoveryAllowed()) {
+                    recreate()
+                    return true
+                }
+                val replacement = WebView(this@MainActivity)
+                webView = replacement
+                setContentView(replacement)
+                showMainFrameFailurePage(replacement, "render_process_gone")
+                return true
             }
 
             override fun shouldOverrideUrlLoading(

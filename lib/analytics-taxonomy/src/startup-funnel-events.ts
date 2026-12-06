@@ -22,6 +22,7 @@ export const STARTUP_FUNNEL_MILESTONE_EVENTS = [
   "appcore_started",
   "appcore_loaded",
   "router_ready",
+  "first_experience_visible",
   "login_screen_visible",
   "signup_screen_visible",
   "signup_started",

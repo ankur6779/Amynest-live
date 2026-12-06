@@ -99,6 +99,8 @@ export type StartupFunnelDashboardStats = {
   firebaseFailureRate: number;
   authFailureRate: number;
   loginReachRate: number;
+  /** Unique installs that opened /begin. Separate from loginReachRate. */
+  firstExperienceReachRate: number;
   signupReachRate: number;
   signupConversionRate: number;
   accountCreationRate: number;
@@ -285,6 +287,7 @@ export async function getStartupFunnelDashboardStats(
 
   const routerReadyRate = await rateFor("router_ready");
   const loginReach = await rateFor("login_screen_visible");
+  const firstExperienceReach = await rateFor("first_experience_visible");
   const signupReach = await rateFor("signup_screen_visible");
   const signupStarted = await rateFor("signup_started");
   const accountCreated = await rateFor("account_created");
@@ -304,6 +307,7 @@ export async function getStartupFunnelDashboardStats(
     firebaseFailureRate: Math.round((await rateFor("firebase_failed")) * 1000) / 10,
     authFailureRate: Math.round((await rateFor("auth_failed")) * 1000) / 10,
     loginReachRate: Math.round(loginReach * 1000) / 10,
+    firstExperienceReachRate: Math.round(firstExperienceReach * 1000) / 10,
     signupReachRate: Math.round(signupReach * 1000) / 10,
     signupConversionRate: Math.round(signupStarted * 1000) / 10,
     accountCreationRate: Math.round(accountCreated * 1000) / 10,

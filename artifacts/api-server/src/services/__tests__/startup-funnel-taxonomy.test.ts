@@ -9,6 +9,7 @@ describe("startup-funnel taxonomy", () => {
   it("classifies failure events", () => {
     assert.equal(classifyStartupFunnelEvent("auth_timeout"), "failure");
     assert.equal(classifyStartupFunnelEvent("login_screen_visible"), "milestone");
+    assert.equal(classifyStartupFunnelEvent("first_experience_visible"), "milestone");
   });
 
   it("validates ingest batch payload", () => {

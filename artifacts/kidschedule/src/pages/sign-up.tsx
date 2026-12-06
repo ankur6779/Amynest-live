@@ -439,8 +439,16 @@ export default function SignUpPage() {
     onPreSignupSignupStarted();
   }, []);
 
+  const signupStartedRef = useRef(false);
+  const noteSignupStarted = (method: string) => {
+    if (signupStartedRef.current) return;
+    signupStartedRef.current = true;
+    trackStartupFunnel("signup_started", { meta: { method } });
+  };
+
   const onEmail = async (e: React.FormEvent) => {
     e.preventDefault();
+    noteSignupStarted("email");
     setError(null);
     setBusy(true);
     try {
@@ -547,7 +555,10 @@ export default function SignUpPage() {
       ) : null}
 
       {/* Primary keep paths — same handlers, quieter hierarchy */}
-      <div className={`su-oauth-stack${keepMode ? " su-oauth-primary" : ""}`}>
+      <div
+        className={`su-oauth-stack${keepMode ? " su-oauth-primary" : ""}`}
+        onClick={() => noteSignupStarted("oauth")}
+      >
       {shouldShowAppleSignIn() ? (
         <AppleSignInButton onError={onOauthError} />
       ) : null}
@@ -558,7 +569,11 @@ export default function SignUpPage() {
       </div>
 
       {(shouldShowFacebookSignIn() || shouldShowPhoneOtp()) ? (
-        <div className={`su-oauth-stack${keepMode ? " su-oauth-secondary" : ""}`} style={{ marginTop: 8 }}>
+        <div
+          className={`su-oauth-stack${keepMode ? " su-oauth-secondary" : ""}`}
+          style={{ marginTop: 8 }}
+          onClick={() => noteSignupStarted("oauth")}
+        >
           {shouldShowFacebookSignIn() ? (
             <FacebookSignInButton onError={onOauthError} />
           ) : null}
