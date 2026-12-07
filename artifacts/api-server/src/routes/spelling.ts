@@ -26,6 +26,7 @@ import {
 import { readSpellingSessionWordAudio } from "../services/spellingSessionAudio.js";
 import { submitRouteAiJob } from "../lib/route-ai-queue.js";
 import { aiUsageGate } from "../middlewares/aiUsageGate.js";
+import { applyFeatureGate } from "../middlewares/featureGate.js";
 import {
   resolveSpellingWordAudioProxyUrl,
 } from "../services/spelling-audio-manifest.js";
@@ -1080,6 +1081,18 @@ router.post("/spelling/sessions/start", async (req, res): Promise<void> => {
   if (!(await ownsChild(userId, childId))) {
     res.status(403).json({ error: "forbidden" });
     return;
+  }
+
+  // source:"ai" calls OpenAI chat (same as /spelling/ai-generate). The
+  // dedicated generate route is wrapped in aiUsageGate; without the same
+  // reserve here, an exhausted free user remints past ai_query (FREE10)
+  // by POSTing sessions/start with source:"ai".
+  if (source === "ai") {
+    let aiAllowed = false;
+    await applyFeatureGate(req, res, "ai_query", () => {
+      aiAllowed = true;
+    });
+    if (!aiAllowed) return;
   }
 
   const result = await createSpellingSession({

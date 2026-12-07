@@ -39,6 +39,12 @@ describe("P0 cost safety — route wiring", () => {
     assert.match(src, /router\.post\("\/spelling\/ai-generate", aiUsageGate/);
   });
 
+  it("spelling sessions/start meters source:ai via applyFeatureGate(ai_query)", () => {
+    const src = readRouteSource("spelling.ts");
+    assert.match(src, /source === "ai"/);
+    assert.match(src, /applyFeatureGate\(req, res, "ai_query"/);
+  });
+
   it("abacus tutor uses aiUsageGate", () => {
     const src = readRouteSource("abacus.ts");
     // hubModuleGate (premium) + infant explore + AI usage — order may gain gates; all required.
@@ -325,7 +331,7 @@ describe("P0 cost safety — integration", { skip: !dbIntegrationOk }, () => {
     const ok = await fetch(`${spellingBaseUrl}/spelling/ai-generate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ age: "6-7", difficulty: "easy", count: 3 }),
+      body: JSON.stringify({ age: "6-8", difficulty: "easy", count: 3 }),
     });
     assert.equal(ok.status, 200);
 
@@ -333,11 +339,50 @@ describe("P0 cost safety — integration", { skip: !dbIntegrationOk }, () => {
     const blocked = await fetch(`${spellingBaseUrl}/spelling/ai-generate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ age: "6-7", difficulty: "easy", count: 3 }),
+      body: JSON.stringify({ age: "6-8", difficulty: "easy", count: 3 }),
     });
     assert.equal(blocked.status, 402);
     const body = (await blocked.json()) as { feature: string };
     assert.equal(body.feature, "ai_query");
+  });
+
+  it("spelling sessions/start source:ai 402s when ai_query exhausted; catalog still works", async () => {
+    await db.delete(usageDailyTable).where(eq(usageDailyTable.userId, FREE_USER));
+    await setAiQueryUsage(FREE_USER, FREE_FEATURE_LIMITS.ai_query);
+
+    const blocked = await fetch(`${spellingBaseUrl}/spelling/sessions/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        childId: freeChildId,
+        ageGroup: "6-8",
+        mode: "dictation",
+        difficulty: "easy",
+        count: 3,
+        source: "ai",
+      }),
+    });
+    assert.equal(blocked.status, 402);
+    const blockedBody = (await blocked.json()) as { error: string; feature: string };
+    assert.equal(blockedBody.error, "feature_locked");
+    assert.equal(blockedBody.feature, "ai_query");
+
+    const catalog = await fetch(`${spellingBaseUrl}/spelling/sessions/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        childId: freeChildId,
+        ageGroup: "6-8",
+        mode: "dictation",
+        difficulty: "easy",
+        count: 3,
+        source: "catalog",
+      }),
+    });
+    assert.equal(catalog.status, 200);
+    const catalogBody = (await catalog.json()) as { ok: boolean; sessionToken?: string };
+    assert.equal(catalogBody.ok, true);
+    assert.ok(catalogBody.sessionToken);
   });
 
   it("abacus tutor succeeds then 402s when ai_query is exhausted", async () => {
