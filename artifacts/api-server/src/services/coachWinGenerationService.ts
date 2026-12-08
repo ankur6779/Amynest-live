@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, sql } from "drizzle-orm";
 import {
   db,
   aiCacheTable,
@@ -301,21 +301,94 @@ export async function dbSetCoachCache(cacheKey: string, input: CoachInput, plan:
   }
 }
 
+/**
+ * Decide whether an incoming planJson write may replace the stored session plan.
+ *
+ * Generate enqueues `ai-coach.remaining_wins` (fills wins 3..12) while the client
+ * can concurrently POST `/coach/next-win` with only client-held existingWins.
+ * Blind UPDATEs let the shorter next-win merge truncate a completed remaining_wins
+ * plan — Continue plan then restores a 3-win stump. Never shrink win count.
+ */
+export type CoachSessionPlanWriteDecision =
+  | { action: "write"; plan: CoachPlan }
+  | {
+      action: "skip";
+      reason: "would_truncate";
+      existingWinCount: number;
+      incomingWinCount: number;
+    };
+
+export function chooseCoachSessionPlanWrite(
+  existingPlan: unknown | null | undefined,
+  incoming: CoachPlan,
+): CoachSessionPlanWriteDecision {
+  const existingWins = (existingPlan as { wins?: unknown } | null | undefined)?.wins;
+  const existingCount = Array.isArray(existingWins) ? existingWins.length : 0;
+  const incomingCount = Array.isArray(incoming.wins) ? incoming.wins.length : 0;
+
+  if (existingCount > 0 && incomingCount < existingCount) {
+    return {
+      action: "skip",
+      reason: "would_truncate",
+      existingWinCount: existingCount,
+      incomingWinCount: incomingCount,
+    };
+  }
+  return { action: "write", plan: incoming };
+}
+
 export async function updateCoachSessionPlan(
   userId: string,
   sessionId: string,
   plan: CoachPlan,
 ): Promise<void> {
   try {
-    await db
+    const incomingWinCount = Array.isArray(plan.wins) ? plan.wins.length : 0;
+
+    // Atomic guard: concurrent next-win vs remaining_wins must not shrink wins.
+    const updated = await db
       .update(userCoachSessionsTable)
       .set({ planJson: plan as unknown as Record<string, unknown> })
       .where(
         and(
           eq(userCoachSessionsTable.userId, userId),
           eq(userCoachSessionsTable.sessionId, sessionId),
+          sql`(
+            jsonb_typeof(${userCoachSessionsTable.planJson} -> 'wins') IS DISTINCT FROM 'array'
+            OR jsonb_array_length(
+              COALESCE(${userCoachSessionsTable.planJson} -> 'wins', '[]'::jsonb)
+            ) <= ${incomingWinCount}
+          )`,
         ),
+      )
+      .returning({ sessionId: userCoachSessionsTable.sessionId });
+
+    if (updated.length > 0) return;
+
+    const [row] = await db
+      .select({ planJson: userCoachSessionsTable.planJson })
+      .from(userCoachSessionsTable)
+      .where(
+        and(
+          eq(userCoachSessionsTable.userId, userId),
+          eq(userCoachSessionsTable.sessionId, sessionId),
+        ),
+      )
+      .limit(1);
+    if (!row) return;
+
+    const decision = chooseCoachSessionPlanWrite(row.planJson, plan);
+    if (decision.action === "skip") {
+      logger.warn(
+        {
+          sessionId,
+          userId,
+          existingWinCount: decision.existingWinCount,
+          incomingWinCount: decision.incomingWinCount,
+        },
+        "ai-coach session plan update skipped (would truncate wins)",
       );
+    }
   } catch (err) {
     logger.warn({ err, sessionId }, "ai-coach session plan update failed (non-fatal)");
   }
