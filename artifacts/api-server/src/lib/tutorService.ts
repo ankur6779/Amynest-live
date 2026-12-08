@@ -14,6 +14,7 @@ import { createPostgresPredictionStore } from "./predictionSnapshotRepository.js
 import { getOrCreateLearningProfile } from "./learningProfileRepository.js";
 import { runPrediction } from "@workspace/content-orchestration";
 import type { CountryCode } from "@workspace/content-orchestration";
+import { runWithTutorTtsUser } from "../services/tutorTtsProvider.js";
 
 export async function handleTutorTurn(params: {
   childId: string;
@@ -26,6 +27,7 @@ export async function handleTutorTurn(params: {
   countryCode: CountryCode;
   attention?: AttentionState;
 }): Promise<TutorApiPayload & { goalMet?: boolean }> {
+  return runWithTutorTtsUser(params.userId, async () => {
   const personality = await getOrCreatePersonalityProfile(params.childId, params.userId);
   const profile = await getOrCreateLearningProfile(params.childId, params.userId);
   const predictionStore = createPostgresPredictionStore();
@@ -67,6 +69,7 @@ export async function handleTutorTurn(params: {
   );
 
   return { ...result.response, goalMet: result.goalMet };
+  });
 }
 
 export async function startTutorWithContent(params: {
@@ -77,6 +80,7 @@ export async function startTutorWithContent(params: {
   childDOB: string | Date;
   countryCode: CountryCode;
 }): Promise<TutorApiPayload> {
+  return runWithTutorTtsUser(params.userId, async () => {
   const personality = await getOrCreatePersonalityProfile(params.childId, params.userId);
   const profile = await getOrCreateLearningProfile(params.childId, params.userId);
   const prediction = runPrediction({ childId: params.childId, profile, personality });
@@ -87,4 +91,5 @@ export async function startTutorWithContent(params: {
     { personality, prediction },
   );
   return response;
+  });
 }

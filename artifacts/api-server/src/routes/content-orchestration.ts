@@ -515,18 +515,29 @@ router.post("/content/tutor/turn", smartStudyPremiumGate, async (req, res): Prom
 
   const countryCode = await resolveCountryCode(userId);
 
-  const result = await handleTutorTurn({
-    childId: String(parsed.data.childId),
-    userId,
-    action: parsed.data.action,
-    childAnswer: parsed.data.childAnswer,
-    audioInput: parsed.data.audioInput,
-    contentItem: parsed.data.contentItem as import("@workspace/content-orchestration").SessionPlanItem,
-    childDOB: resolveChildDobForApi(child),
-    countryCode,
-  });
+  try {
+    const result = await handleTutorTurn({
+      childId: String(parsed.data.childId),
+      userId,
+      action: parsed.data.action,
+      childAnswer: parsed.data.childAnswer,
+      audioInput: parsed.data.audioInput,
+      contentItem: parsed.data.contentItem as import("@workspace/content-orchestration").SessionPlanItem,
+      childDOB: resolveChildDobForApi(child),
+      countryCode,
+    });
 
-  res.json({ ok: true, ...result });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    const { isTtsRateLimitedError, ttsRateLimitResponseBody } = await import(
+      "../services/ttsCostGuardService.js"
+    );
+    if (isTtsRateLimitedError(err)) {
+      res.status(429).json(ttsRateLimitResponseBody(err));
+      return;
+    }
+    throw err;
+  }
 });
 
 // GET /api/content/family/insights — parent dashboard (multi-child)

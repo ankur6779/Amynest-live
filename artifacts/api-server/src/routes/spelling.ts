@@ -2111,17 +2111,24 @@ spellingPublicRouter.get(
 
     try {
       const rows = await db
-        .select({ words: spellingSessionsTable.words })
+        .select({
+          words: spellingSessionsTable.words,
+          userId: spellingSessionsTable.userId,
+        })
         .from(spellingSessionsTable)
         .where(eq(spellingSessionsTable.sessionToken, token))
         .limit(1);
       const session = rows[0];
       const wordRow = session?.words?.[idx];
-      if (!session || !wordRow?.word) {
+      if (!session || !wordRow?.word || !session.userId) {
         res.status(404).json({ error: "not_found" });
         return;
       }
-      const buffer = await readSpellingSessionWordAudio(wordRow.word, wordRow.id);
+      const buffer = await readSpellingSessionWordAudio(
+        wordRow.word,
+        wordRow.id,
+        session.userId,
+      );
       if (!buffer?.byteLength) {
         res.status(404).json({ error: "audio_not_found" });
         return;
@@ -2135,6 +2142,13 @@ spellingPublicRouter.get(
       res.setHeader("Cache-Control", "private, max-age=300");
       res.status(200).end(buffer);
     } catch (err) {
+      const { isTtsRateLimitedError, ttsRateLimitResponseBody } = await import(
+        "../services/ttsCostGuardService.js"
+      );
+      if (isTtsRateLimitedError(err)) {
+        res.status(429).json(ttsRateLimitResponseBody(err));
+        return;
+      }
       logger.error(
         {
           evt: "spelling.audio_stream_failed",
