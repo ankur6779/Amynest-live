@@ -66,7 +66,7 @@ function featureForCompletedSection(section: z.infer<typeof SectionEnum>): "hub_
  * Unified progression: profile, unlocks, daily freshness, AI tutor context, weekly report.
  */
 router.get("/learning-progress/status", async (req, res): Promise<void> => {
-  const { userId, email, phoneNumber } = getAuth(req);
+  const { userId, email, emailVerified, phoneNumber } = getAuth(req);
   if (!userId) {
     res.status(401).json({ error: "unauthorized" });
     return;
@@ -78,7 +78,7 @@ router.get("/learning-progress/status", async (req, res): Promise<void> => {
   }
   try {
     try {
-      await maybeAutoGrantPremium(userId, email, phoneNumber);
+      await maybeAutoGrantPremium(userId, email, phoneNumber, { emailVerified });
     } catch {
       /* best-effort — demo/reviewer premium must not block progress reads */
     }
@@ -113,7 +113,7 @@ router.get("/learning-progress/status", async (req, res): Promise<void> => {
  * Records activity completion, updates mastery/XP/streaks.
  */
 router.post("/learning-progress/complete-activity", infantExploreMutationGate(), async (req, res): Promise<void> => {
-  const { userId, email, phoneNumber } = getAuth(req);
+  const { userId, email, emailVerified, phoneNumber } = getAuth(req);
   if (!userId) {
     res.status(401).json({ error: "unauthorized" });
     return;
@@ -133,7 +133,7 @@ router.post("/learning-progress/complete-activity", infantExploreMutationGate(),
       }
     }
     try {
-      await maybeAutoGrantPremium(userId, email, phoneNumber);
+      await maybeAutoGrantPremium(userId, email, phoneNumber, { emailVerified });
     } catch {
       /* best-effort */
     }

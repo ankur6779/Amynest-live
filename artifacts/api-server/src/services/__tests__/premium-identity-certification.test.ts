@@ -75,4 +75,26 @@ describe("premium identity certification guardrails", () => {
     assert.match(apply, /reason: "certification_reset"/);
     assert.match(boot, /applyCertificationPremiumReset/);
   });
+
+  it("maybeAutoGrantPremium ignores unverified email claims for allowlist / grant matching", () => {
+    const grant = readRepoFile("artifacts/api-server/src/services/subscriptionService.ts");
+    const subscriptionRoute = readRepoFile("artifacts/api-server/src/routes/subscription.ts");
+    const learningRoute = readRepoFile("artifacts/api-server/src/routes/learning-progress.ts");
+
+    assert.match(grant, /opts:\s*\{\s*emailVerified\?:\s*boolean\s*\}\s*=\s*\{\s*\}/);
+    assert.match(
+      grant,
+      /const trustedEmail = opts\.emailVerified === true \? email : null/,
+    );
+    assert.match(grant, /isEnvGranted\(userId, trustedEmail, phoneNumber\)/);
+    assert.doesNotMatch(grant, /isEnvGranted\(userId, email, phoneNumber\)/);
+    assert.match(
+      subscriptionRoute,
+      /maybeAutoGrantPremium\(userId, email, phoneNumber, \{\s*emailVerified\s*\}\)/,
+    );
+    assert.match(
+      learningRoute,
+      /maybeAutoGrantPremium\(userId, email, phoneNumber, \{\s*emailVerified\s*\}\)/,
+    );
+  });
 });

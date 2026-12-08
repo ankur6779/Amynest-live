@@ -145,7 +145,7 @@ router.get(
         return;
       }
       try {
-        await maybeAutoGrantPremium(userId, email, phoneNumber);
+        await maybeAutoGrantPremium(userId, email, phoneNumber, { emailVerified });
       } catch {
         /* best-effort — never block subscription read */
       }
