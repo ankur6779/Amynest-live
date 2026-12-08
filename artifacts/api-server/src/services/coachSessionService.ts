@@ -27,22 +27,12 @@ export async function saveCoachSession(
   }
 }
 
+/** Same monotonic plan write as coachWinGenerationService.updateCoachSessionPlan. */
 export async function updateCoachSessionPlanRow(
   userId: string,
   sessionId: string,
   plan: CoachPlan,
 ): Promise<void> {
-  try {
-    await db
-      .update(userCoachSessionsTable)
-      .set({ planJson: plan as unknown as Record<string, unknown> })
-      .where(
-        and(
-          eq(userCoachSessionsTable.userId, userId),
-          eq(userCoachSessionsTable.sessionId, sessionId),
-        ),
-      );
-  } catch (err) {
-    logger.warn({ err, sessionId }, "ai-coach session plan update failed (non-fatal)");
-  }
+  const { updateCoachSessionPlan } = await import("./coachWinGenerationService.js");
+  await updateCoachSessionPlan(userId, sessionId, plan);
 }
