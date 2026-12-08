@@ -891,26 +891,36 @@ function isEnvGranted(userId: string, email: string | null, phoneNumber?: string
  * then via the admin_premium_grants DB table (keyed by email or phone).
  * If granted and the subscription is not yet active, upgrades it to
  * active/yearly with a far-future period end. Idempotent.
+ *
+ * Email-based grants (hardcoded review list, ADMIN_PREMIUM_EMAILS, and
+ * admin_premium_grants.email) require opts.emailVerified === true so an
+ * attacker cannot mint a Firebase password user for a grant email and
+ * receive premium before mailbox proof. UID + phone grants are unaffected
+ * (Firebase only emits phone_number after phone verification).
  */
 export async function maybeAutoGrantPremium(
   userId: string,
   email: string | null,
   phoneNumber?: string | null,
+  opts: { emailVerified?: boolean } = {},
 ): Promise<void> {
   if (isCertificationForceFreeEmail(email)) {
     await applyCertificationPremiumReset({ userId, email });
     return;
   }
 
+  // Never trust an unverified email claim for allowlist / grant matching.
+  const trustedEmail = opts.emailVerified === true ? email : null;
+
   let plan: Exclude<Plan, "free"> = "yearly";
 
-  if (isEnvGranted(userId, email, phoneNumber)) {
-    // Fast-path: env var grant — no DB lookup needed.
+  if (isEnvGranted(userId, trustedEmail, phoneNumber)) {
+    // Fast-path: env var / hardcoded grant — no DB lookup needed.
   } else {
-    // DB lookup: match by email OR by phone number (whichever is available).
+    // DB lookup: match by verified email OR by phone number.
     const conditions: ReturnType<typeof eq>[] = [];
-    if (email) {
-      conditions.push(eq(adminPremiumGrantsTable.email, email.toLowerCase().trim()));
+    if (trustedEmail) {
+      conditions.push(eq(adminPremiumGrantsTable.email, trustedEmail.toLowerCase().trim()));
     }
     if (phoneNumber) {
       conditions.push(eq(adminPremiumGrantsTable.phoneNumber, phoneNumber.trim()));
