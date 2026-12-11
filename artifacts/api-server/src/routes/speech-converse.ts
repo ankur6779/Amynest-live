@@ -52,10 +52,11 @@ import { asyncRoute } from "../middlewares/async-route.js";
  *               Speech Coach journey memory (so next session is better).
  *
  * Cost guard: every user (free AND premium) gets a hard daily TIME budget of
- * LIVE_CONVERSATION_DAILY_SECONDS. The client reports the wall-clock seconds
- * spent since the previous turn (`elapsedSeconds`); we accumulate it in the
- * `speech_conversation_seconds` daily usage bucket and refuse new turns once
- * the budget is exhausted (resets at UTC midnight).
+ * LIVE_CONVERSATION_DAILY_SECONDS (premium: PREMIUM_CONVERSATION_DAILY_SECONDS).
+ * Each OpenAI-backed turn charges at least MIN_TURN_SECONDS (client
+ * `elapsedSeconds` is an upper-bound hint, not a trusted meter). Usage lands in
+ * `speech_conversation_seconds` and new turns are refused once the budget is
+ * exhausted (resets at UTC midnight).
  *
  * Free calendar access starts at first actual converse (including kickoff),
  * not subscription.createdAt. Premium users have no calendar expiry.
@@ -70,7 +71,23 @@ export const LIVE_CONVERSATION_DAILY_SECONDS = 300;
 export const PREMIUM_CONVERSATION_DAILY_SECONDS = 600;
 
 /** Max seconds a single turn may charge — defends against inflated client deltas. */
-const MAX_TURN_SECONDS = 90;
+export const MAX_TURN_SECONDS = 90;
+
+/**
+ * Minimum billable seconds for every OpenAI-backed turn (including kickoff).
+ * Client-reported `elapsedSeconds` is advisory; without a floor, kickoff:true or
+ * elapsedSeconds:0 remints unlimited chat past FREE 5m / PREMIUM 10m daily caps.
+ */
+export const MIN_TURN_SECONDS = 10;
+
+/**
+ * Resolve seconds to charge against `speech_conversation_seconds`.
+ * Always floors at MIN_TURN_SECONDS so under-reporting cannot skip metering.
+ */
+export function resolveConverseBillableSeconds(elapsedSeconds?: number | null): number {
+  const reported = Math.max(0, Math.round(elapsedSeconds ?? 0));
+  return Math.min(MAX_TURN_SECONDS, Math.max(MIN_TURN_SECONDS, reported));
+}
 
 /**
  * Resolve a user's live-talk budget:
@@ -395,14 +412,13 @@ router.post("/speech/converse", asyncRoute(async (req, res): Promise<void> => {
     return;
   }
 
-  // Charge the time spent since the previous turn (clamped). Kickoff = 0.
-  const charge = Math.min(MAX_TURN_SECONDS, Math.max(0, Math.round(body.elapsedSeconds ?? 0)));
+  // Charge every OpenAI turn against the daily bucket. Do not trust a zero
+  // client delta — that remints past LIVE/PREMIUM conversation caps.
+  const charge = resolveConverseBillableSeconds(body.elapsedSeconds);
   let usedAfter = usedBefore;
-  if (charge > 0) {
-    usedAfter = await incrementFeatureUsage(userId, "speech_conversation_seconds", charge).catch(
-      () => usedBefore + charge,
-    );
-  }
+  usedAfter = await incrementFeatureUsage(userId, "speech_conversation_seconds", charge).catch(
+    () => usedBefore + charge,
+  );
   const remainingSeconds = Math.max(0, dailyBudget - usedAfter);
   const resetsAt = nextResetAtFor("speech_conversation_seconds");
 

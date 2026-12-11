@@ -47,6 +47,13 @@ describe("P0 cost safety — route wiring", () => {
     assert.match(src, /infantExploreMutationGate\(\)/);
     assert.match(src, /aiUsageGate/);
   });
+
+  it("speech converse floors billable seconds (no zero-charge remint)", () => {
+    const src = readRouteSource("speech-converse.ts");
+    assert.match(src, /resolveConverseBillableSeconds/);
+    assert.match(src, /MIN_TURN_SECONDS/);
+    assert.match(src, /incrementFeatureUsage\(userId, "speech_conversation_seconds", charge\)/);
+  });
 });
 
 const dbIntegrationOk = await isDbIntegrationAvailable();
