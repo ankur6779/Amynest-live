@@ -48,11 +48,39 @@ describe("P0 entitlement remediation — route guards", () => {
 
   it("gates coach next-win and rewrite-tip behind ai_query", () => {
     const coach = readRouteSource("ai-coach.ts");
-    assert.match(coach, /router\.post\("\/ai-coach\/next-win", aiUsageGate/);
-    assert.match(coach, /router\.post\("\/coach\/next-win", aiUsageGate/);
+    assert.match(
+      coach,
+      /router\.post\("\/ai-coach\/next-win", infantCoachPreviewGate\(\), aiUsageGate/,
+    );
+    assert.match(
+      coach,
+      /router\.post\("\/coach\/next-win", infantCoachPreviewGate\(\), aiUsageGate/,
+    );
 
     const ai = readRouteSource("ai.ts");
     assert.match(ai, /router\.post\("\/ai\/rewrite-tip", aiUsageGate/);
+  });
+
+  it("gates coach generate-fallback behind ai_query (same as generate)", () => {
+    const coach = readRouteSource("ai-coach.ts");
+    assert.match(
+      coach,
+      /router\.post\("\/coach\/generate-fallback", infantCoachPreviewGate\(\), aiUsageGate/,
+    );
+    assert.match(
+      coach,
+      /router\.post\("\/ai-coach\/generate-fallback", infantCoachPreviewGate\(\), aiUsageGate/,
+    );
+  });
+
+  it("assertCoachCanGenerate runs inside generate-fallback handler", () => {
+    const coach = readRouteSource("ai-coach.ts");
+    const fallbackFn = coach.slice(
+      coach.indexOf("async function handleCoachGenerateFallback"),
+      coach.indexOf("// ─── POST /coach/next-win"),
+    );
+    assert.match(fallbackFn, /assertCoachCanGenerate/);
+    assert.match(fallbackFn, /coach_locked/);
   });
 
   it("defers infant feature gate until after cache lookup", () => {

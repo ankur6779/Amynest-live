@@ -47,6 +47,18 @@ describe("P0 cost safety — route wiring", () => {
     assert.match(src, /infantExploreMutationGate\(\)/);
     assert.match(src, /aiUsageGate/);
   });
+
+  it("coach generate-fallback uses aiUsageGate (no remint past FREE ai_query)", () => {
+    const src = readRouteSource("ai-coach.ts");
+    assert.match(
+      src,
+      /router\.post\("\/coach\/generate-fallback", infantCoachPreviewGate\(\), aiUsageGate/,
+    );
+    assert.match(
+      src,
+      /router\.post\("\/ai-coach\/generate-fallback", infantCoachPreviewGate\(\), aiUsageGate/,
+    );
+  });
 });
 
 const dbIntegrationOk = await isDbIntegrationAvailable();
