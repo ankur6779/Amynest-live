@@ -767,6 +767,25 @@ async function handleCoachGenerateFallback(
     return;
   }
   const { input, goal } = parsed;
+
+  // Same entitlement gate as /coach/generate — fallback must not unlock locked
+  // premium topics or remint remaining_wins past ai_query (route also uses aiUsageGate).
+  if (userId) {
+    const { assertCoachCanGenerate } = await import(
+      "../services/coachJourneyService.js"
+    );
+    const gate = await assertCoachCanGenerate(userId, goal);
+    if (!gate.ok) {
+      res.status(402).json({
+        error: "coach_locked",
+        feature: "amy_coach",
+        message: "This Amy Coach topic is locked. Upgrade or complete your free journey.",
+        goalAccess: gate.goalAccess,
+      });
+      return;
+    }
+  }
+
   const goalLabel = GOAL_LABELS[input.goal!] ?? input.goal;
   const cacheKey = buildCacheKey(input);
   const {
@@ -987,8 +1006,8 @@ async function handleCoachObservability(req: import("express").Request, res: imp
 router.get("/ai-coach/observability", asyncRoute(handleCoachObservability));
 router.post("/ai-coach", infantCoachPreviewGate(), aiUsageGate, asyncRoute(handleCoachGenerate));
 router.post("/coach/generate", infantCoachPreviewGate(), aiUsageGate, asyncRoute(handleCoachGenerate));
-router.post("/coach/generate-fallback", infantCoachPreviewGate(), asyncRoute(handleCoachGenerateFallback));
-router.post("/ai-coach/generate-fallback", infantCoachPreviewGate(), asyncRoute(handleCoachGenerateFallback));
+router.post("/coach/generate-fallback", infantCoachPreviewGate(), aiUsageGate, asyncRoute(handleCoachGenerateFallback));
+router.post("/ai-coach/generate-fallback", infantCoachPreviewGate(), aiUsageGate, asyncRoute(handleCoachGenerateFallback));
 router.post("/ai-coach/next-win", infantCoachPreviewGate(), aiUsageGate, asyncRoute(handleCoachNextWin));
 router.post("/coach/next-win", infantCoachPreviewGate(), aiUsageGate, asyncRoute(handleCoachNextWin));
 
