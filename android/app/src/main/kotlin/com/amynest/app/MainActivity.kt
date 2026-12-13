@@ -288,6 +288,7 @@ class MainActivity : AppCompatActivity() {
         installMicrophoneBridge(webView)
         installAppVersionBridge(webView)
         installDeviceInfoBridge(webView)
+        injectStartupFunnelEvent(webView, "native_bridge_ready", """{"source":"deferred_startup"}""")
         reviewBridge = ReviewBridge.installOn(this, webView)
         InstallReferrerBridge.fetchOn(this, webView)
 
@@ -543,6 +544,7 @@ class MainActivity : AppCompatActivity() {
                 detail: android.webkit.RenderProcessGoneDetail,
             ): Boolean {
                 Log.e(TAG, "WebView renderer gone didCrash=${detail.didCrash()}")
+                markPendingRendererTerminated()
                 (view.parent as? android.view.ViewGroup)?.removeView(view)
                 view.destroy()
                 if (rendererRecoveryAllowed()) {
@@ -602,6 +604,7 @@ class MainActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
 
                 injectStartupFunnelEvent(view, "webview_page_finished", """{"url":${JSONObject.quote(url)}}""")
+                consumePendingRendererTerminated(view, url)
                 NativeAnalyticsSpine.markNativeFirstOpenSentInPage(view, this@MainActivity)
                 scheduleDeferredNotificationPermission(url)
                 markWebContentReadyIfAmyNestHost(url)
@@ -951,6 +954,12 @@ class MainActivity : AppCompatActivity() {
         Log.d(TAG, "Android device info bridge installed")
     }
 
+    /**
+     * Same contract as artifacts/kidschedule/src/lib/native-funnel-delivery.ts.
+     * If the React tracker is not installed yet, keep the event on
+     * __amynestFunnelQueueEarly. Dropping it here is why webview_page_finished
+     * was missing on installs that still rendered React.
+     */
     private fun injectStartupFunnelEvent(
         wv: WebView,
         eventName: String,
@@ -958,11 +967,43 @@ class MainActivity : AppCompatActivity() {
     ) {
         val js =
             "(function(){try{" +
+                "var name=${JSONObject.quote(eventName)};" +
+                "var opts={meta:$metaJson};" +
+                "window.__amynestFunnelQueueEarly=window.__amynestFunnelQueueEarly||[];" +
                 "if(typeof window.__amynestFunnelTrack==='function'){" +
-                    "window.__amynestFunnelTrack(${JSONObject.quote(eventName)},{meta:$metaJson});" +
+                    "window.__amynestFunnelTrack(name,opts);" +
+                "}else{" +
+                    "window.__amynestFunnelQueueEarly.push({name:name,opts:opts,ts:Date.now()});" +
                 "}" +
             "}catch(e){}})();"
-        wv.post { wv.evaluateJavascript(js, null) }
+        wv.post {
+            try {
+                wv.evaluateJavascript(js, null)
+            } catch (e: Exception) {
+                Log.w(TAG, "startup funnel inject failed: ${e.message}")
+            }
+        }
+    }
+
+    private fun markPendingRendererTerminated() {
+        getSharedPreferences("amynest_startup", MODE_PRIVATE)
+            .edit()
+            .putBoolean("pending_renderer_terminated", true)
+            .apply()
+    }
+
+    /** Deliver a renderer death on the next real AmyNest document, not the error page. */
+    private fun consumePendingRendererTerminated(view: WebView, url: String) {
+        val host = try {
+            Uri.parse(url).host
+        } catch (_: Exception) {
+            null
+        }
+        if (!WebViewOrigins.isTrustedAmyNestHost(host)) return
+        val prefs = getSharedPreferences("amynest_startup", MODE_PRIVATE)
+        if (!prefs.getBoolean("pending_renderer_terminated", false)) return
+        prefs.edit().putBoolean("pending_renderer_terminated", false).apply()
+        injectStartupFunnelEvent(view, "webview_renderer_terminated", """{"phase":"render_process_gone"}""")
     }
 
     inner class AndroidDeviceInfoInterface {
