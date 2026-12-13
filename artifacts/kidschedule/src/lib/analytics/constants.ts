@@ -11,6 +11,8 @@ export type QueuedAnalyticsEvent = {
   props: Record<string, unknown>;
   sessionId: string;
   clientTs: string;
+  /** Stable across a retry of this queued event. */
+  eventId?: string;
 };
 
 export type AuthFetchFn = (

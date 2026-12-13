@@ -59,6 +59,7 @@ const EventSchema = z.object({
   props: z.record(z.string(), z.unknown()).optional(),
   sessionId: z.string().max(128).optional(),
   clientTs: z.string().max(40).optional(),
+  eventId: z.string().min(8).max(128).optional(),
   platform: z.string().max(32).optional(),
   appVersion: z.string().max(32).optional(),
 });

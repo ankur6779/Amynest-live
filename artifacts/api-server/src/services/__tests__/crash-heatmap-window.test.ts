@@ -22,4 +22,12 @@ describe("crash heatmap windows", () => {
     assert.ok(event >= crashHeatmapWindowStart("7d", now).getTime());
     assert.ok(event >= crashHeatmapWindowStart("30d", now).getTime());
   });
+
+  it("keeps an 8-day-old event outside the 7d window and inside 30d", () => {
+    const later = Date.parse("2026-12-13T01:25:00.000Z");
+    const aged = Date.parse("2026-12-05T01:00:00.000Z");
+    assert.ok(aged < crashHeatmapWindowStart("7d", later).getTime());
+    assert.ok(aged >= crashHeatmapWindowStart("30d", later).getTime());
+    assert.ok(aged < crashHeatmapWindowStart("24h", later).getTime());
+  });
 });

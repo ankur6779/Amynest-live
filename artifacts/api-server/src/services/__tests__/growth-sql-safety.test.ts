@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { SAFE_DURATION_MS_SQL, analyticsCoverageStart } from "../growth-dashboard/sqlHelpers.js";
+import { SAFE_DURATION_MS_SQL, analyticsCoverageStart, classifyGrowthQueryError } from "../growth-dashboard/sqlHelpers.js";
 
 describe("growth dashboard read safety", () => {
   it("casts duration_ms only after a numeric check", () => {
@@ -23,5 +23,22 @@ describe("growth dashboard read safety", () => {
     const previousStart = new Date("2026-10-01T00:00:00.000Z");
     const start = analyticsCoverageStart({ previousStart, end });
     assert.equal(start.toISOString(), previousStart.toISOString());
+  });
+
+  it("names a numeric cast failure without returning the query", () => {
+    const err = Object.assign(new Error("Failed query: select secret"), {
+      cause: { code: "22P02", message: "invalid input syntax for type numeric: \"slow\"" },
+    });
+    const classified = classifyGrowthQueryError(err);
+    assert.equal(classified.kind, "invalid_numeric");
+    assert.equal(classified.pgCode, "22P02");
+    assert.equal(JSON.stringify(classified).includes("secret"), false);
+    assert.equal(JSON.stringify(classified).includes("slow"), false);
+  });
+
+  it("keeps an unknown query failure generic", () => {
+    const classified = classifyGrowthQueryError(Object.assign(new Error("connection reset"), { code: "08006" }));
+    assert.equal(classified.kind, "query_failed");
+    assert.equal(classified.pgCode, "08006");
   });
 });

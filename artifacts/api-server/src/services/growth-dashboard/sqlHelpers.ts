@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { readErrorText, readPgCode } from "../../lib/pg-error.js";
 import type { GrowthTimeRange } from "./types.js";
 
 /** Exclude server-side device header noise from user-centric metrics. */
@@ -45,6 +46,24 @@ export function pctRate(numerator: number, denominator: number): number | null {
 
 export function round1(n: number): number {
   return Math.round(n * 10) / 10;
+}
+
+export type GrowthQueryFailureKind = "invalid_numeric" | "query_failed";
+
+/**
+ * Classify a dashboard query failure without returning SQL or row values.
+ * 22P02 is the fast numeric-cast failure. Other SQLSTATE codes stay generic.
+ */
+export function classifyGrowthQueryError(err: unknown): {
+  kind: GrowthQueryFailureKind;
+  pgCode?: string;
+} {
+  const pgCode = readPgCode(err);
+  const message = readErrorText(err);
+  if (pgCode === "22P02" || /invalid input syntax for type numeric/i.test(message)) {
+    return { kind: "invalid_numeric", pgCode };
+  }
+  return { kind: "query_failed", pgCode };
 }
 
 export function toNum(v: unknown): number {

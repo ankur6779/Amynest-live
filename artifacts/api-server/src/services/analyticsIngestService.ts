@@ -13,6 +13,12 @@ import {
   ANALYTICS_MAX_PROPS_BYTES,
 } from "@workspace/analytics-taxonomy";
 import { logger } from "../lib/logger";
+import {
+  normalizeAnalyticsEventId,
+  rememberAnalyticsEventId,
+  wasAnalyticsEventIdClaimed,
+} from "../lib/analytics-event-id.js";
+import { readPgCode } from "../lib/pg-error.js";
 
 export type RawAnalyticsEvent = {
   name: string;
@@ -21,6 +27,7 @@ export type RawAnalyticsEvent = {
   clientTs?: string;
   platform?: string;
   appVersion?: string;
+  eventId?: string;
 };
 
 export type AnalyticsIngestContext = {
@@ -58,6 +65,15 @@ const quality = {
   unknownEventNames: new Map<string, number>(),
   recentInvalidProps: [] as AnalyticsRejectionIssue[],
 };
+
+/** unknown until the first insert tells us whether migration 0052 is applied. */
+let eventIdColumn: "unknown" | "present" | "absent" = "unknown";
+
+function withoutEventId(row: InsertAnalyticsEvent): InsertAnalyticsEvent {
+  if (!row.eventId) return row;
+  const { eventId: _eventId, ...rest } = row;
+  return rest;
+}
 
 function bump(map: Map<string, number>, key: string): void {
   map.set(key, (map.get(key) ?? 0) + 1);
@@ -150,7 +166,13 @@ export async function ingestAnalyticsEvents(
       continue;
     }
 
-    rows.push({
+    const eventId = normalizeAnalyticsEventId(ev.eventId);
+    if (eventId && wasAnalyticsEventIdClaimed(eventId)) {
+      summary.accepted++;
+      continue;
+    }
+
+    const row: InsertAnalyticsEvent = {
       userId: ctx.userId,
       childId: null,
       eventName: result.name,
@@ -160,7 +182,9 @@ export async function ingestAnalyticsEvents(
       platform: (ev.platform ?? ctx.platform)?.slice(0, 32) ?? null,
       appVersion: (ev.appVersion ?? ctx.appVersion)?.slice(0, 32) ?? null,
       clientTs: toDateOrNull(ev.clientTs),
-    });
+    };
+    if (eventId && eventIdColumn !== "absent") row.eventId = eventId;
+    rows.push(row);
     if (result.name === "first_open") {
       skipFirstOpen = true;
     }
@@ -170,19 +194,53 @@ export async function ingestAnalyticsEvents(
     const CHUNK = 50;
     let insertError: unknown = null;
     for (let i = 0; i < rows.length; i += CHUNK) {
-      const chunk = rows.slice(i, i + CHUNK);
+      const source = rows.slice(i, i + CHUNK);
+      const chunk = source.map((row) =>
+        eventIdColumn === "absent" ? withoutEventId(row) : row,
+      );
       try {
         await db.insert(analyticsEventsTable).values(chunk);
+        if (eventIdColumn === "unknown" && source.some((row) => row.eventId)) {
+          eventIdColumn = "present";
+        }
+        for (const row of source) rememberAnalyticsEventId(row.eventId ?? null);
         summary.accepted += chunk.length;
         quality.accepted += chunk.length;
       } catch (err) {
         insertError = err;
-        for (const row of chunk) {
+        if (readPgCode(err) === "42703") eventIdColumn = "absent";
+        for (const row of source) {
+          const payload = eventIdColumn === "absent" ? withoutEventId(row) : row;
           try {
-            await db.insert(analyticsEventsTable).values(row);
+            await db.insert(analyticsEventsTable).values(payload);
+            rememberAnalyticsEventId(row.eventId ?? null);
             summary.accepted += 1;
             quality.accepted += 1;
           } catch (rowErr) {
+            const code = readPgCode(rowErr);
+            if (code === "23505") {
+              rememberAnalyticsEventId(row.eventId ?? null);
+              summary.accepted += 1;
+              quality.accepted += 1;
+              continue;
+            }
+            if (code === "42703" && row.eventId) {
+              eventIdColumn = "absent";
+              try {
+                await db.insert(analyticsEventsTable).values(withoutEventId(row));
+                rememberAnalyticsEventId(row.eventId);
+                summary.accepted += 1;
+                quality.accepted += 1;
+                continue;
+              } catch (retryErr) {
+                summary.rejected += 1;
+                logger.warn(
+                  { err: retryErr, evt: "analytics.row_insert_failed", eventName: row.eventName, userId: ctx.userId },
+                  "analytics single-row insert failed",
+                );
+                continue;
+              }
+            }
             summary.rejected += 1;
             logger.warn(
               { err: rowErr, evt: "analytics.row_insert_failed", eventName: row.eventName, userId: ctx.userId },

@@ -6,7 +6,9 @@ import { z } from "zod/v4";
 import { getAuth } from "../lib/auth.js";
 import { isGrowthAdminUser } from "../lib/growth-admin-access.js";
 import { asyncRoute } from "../middlewares/async-route.js";
+import { logger } from "../lib/logger.js";
 import { computeGrowthDashboard } from "../services/growth-dashboard/index.js";
+import { classifyGrowthQueryError } from "../services/growth-dashboard/sqlHelpers.js";
 import {
   answerCopilotQuestion,
   loadGosSection,
@@ -80,8 +82,22 @@ router.get(
     const start = typeof req.query["start"] === "string" ? req.query["start"] : undefined;
     const end = typeof req.query["end"] === "string" ? req.query["end"] : undefined;
 
-    const payload = await computeGrowthDashboard({ preset, start, end });
-    res.json({ ok: true, ...payload });
+    try {
+      const payload = await computeGrowthDashboard({ preset, start, end });
+      res.json({ ok: true, ...payload });
+    } catch (err) {
+      const classified = classifyGrowthQueryError(err);
+      logger.error(
+        { evt: "growth.dashboard_failed", kind: classified.kind, pgCode: classified.pgCode },
+        "growth dashboard query failed",
+      );
+      res.status(500).json({
+        success: false,
+        fallback: true,
+        error: "growth_query_failed",
+        code: classified.kind,
+      });
+    }
   }),
 );
 
