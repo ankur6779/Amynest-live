@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import type { FeatureImpact, GrowthTimeRange } from "../types.js";
-import { ANALYTICS_NOISE_FILTER, pctRate, rowNum } from "../sqlHelpers.js";
+import { ANALYTICS_NOISE_FILTER, SAFE_DURATION_MS_SQL, pctRate, rowNum } from "../sqlHelpers.js";
 
 const FEATURE_QUERIES: Array<{
   key: string;
@@ -82,7 +82,7 @@ async function featureImpactRow(
       GROUP BY user_id HAVING count(*) > 1
     ),
     session_dur AS (
-      SELECT avg((props->>'duration_ms')::numeric)::float AS avg_ms
+      SELECT avg(${sql.raw(SAFE_DURATION_MS_SQL)})::float AS avg_ms
       FROM window_events
       WHERE ${sql.raw(def.eventFilter)} AND props ? 'duration_ms'
     )

@@ -63,6 +63,24 @@ describe("analytics client", () => {
     expect(names.filter((n) => n === "session_start")).toHaveLength(1);
   });
 
+  it("keeps the same event id when a network failure retries the event", async () => {
+    const failing = vi.fn(async () => {
+      throw new Error("network down");
+    });
+    const ok = vi.fn(async () => new Response(null, { status: 202 }));
+    track("app_open", {});
+    await flushAnalytics(failing);
+    await flushAnalytics(ok);
+    const failedBody = JSON.parse((failing.mock.calls[0][1] as RequestInit).body as string) as {
+      events: Array<{ eventId?: string }>;
+    };
+    const sentBody = JSON.parse((ok.mock.calls[0][1] as RequestInit).body as string) as {
+      events: Array<{ eventId?: string }>;
+    };
+    expect(failedBody.events[0]?.eventId).toMatch(/^ae_/);
+    expect(sentBody.events[0]?.eventId).toBe(failedBody.events[0]?.eventId);
+  });
+
   it("swallows network errors during flush but retains queue", async () => {
     const fetchMock = vi.fn(async () => {
       throw new Error("network down");

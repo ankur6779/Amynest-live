@@ -125,6 +125,19 @@ object NativeAnalyticsSpine {
                   try { localStorage.setItem(k, id); existing = id; } catch (e) {}
                 }
                 window.__AMYNEST_RESOLVED_DEVICE_ID = existing || id;
+                window.__amynestFunnelQueueEarly = window.__amynestFunnelQueueEarly || [];
+                if (typeof window.__amynestFunnelTrack !== 'function') {
+                  window.__amynestFunnelTrack = function(name, opts) {
+                    try {
+                      window.__amynestFunnelQueueEarly.push({ name: name, opts: opts || {}, ts: Date.now() });
+                    } catch (q) {}
+                  };
+                }
+                try {
+                  if (window.top === window) {
+                    window.__amynestFunnelTrack('webview_created', { meta: { source: 'document_start' } });
+                  }
+                } catch (f) {}
                 var ref = $referrerJs;
                 if (ref) {
                   window.__AMYNEST_INSTALL_REFERRER = ref;

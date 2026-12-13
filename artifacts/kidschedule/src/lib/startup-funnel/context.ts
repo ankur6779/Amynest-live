@@ -110,8 +110,27 @@ function readScreen(): { width?: number; height?: number } {
 let cachedContext: StartupFunnelContext | null = null;
 
 export function getStartupFunnelContext(): StartupFunnelContext {
-  if (cachedContext) return cachedContext;
   const native = parseNativeDeviceInfo();
+  if (cachedContext) {
+    if (
+      (!cachedContext.android_version && native.android_version) ||
+      (!cachedContext.webview_version && native.webview_version) ||
+      (!cachedContext.device_model && native.device_model)
+    ) {
+      cachedContext = {
+        ...cachedContext,
+        device_model: cachedContext.device_model ?? native.device_model,
+        manufacturer: cachedContext.manufacturer ?? native.manufacturer,
+        android_version: cachedContext.android_version ?? native.android_version,
+        webview_version: cachedContext.webview_version ?? native.webview_version,
+        app_version: native.app_version ?? cachedContext.app_version,
+        build_number: native.build_number ?? cachedContext.build_number,
+        cpu_architecture: cachedContext.cpu_architecture ?? native.cpu_architecture,
+        platform: native.platform ?? cachedContext.platform,
+      };
+    }
+    return cachedContext;
+  }
   const screen = readScreen();
   cachedContext = {
     session_id: getOrCreateFunnelSessionId(),

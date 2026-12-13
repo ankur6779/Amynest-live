@@ -1,16 +1,16 @@
 import { sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import type { GrowthTimeRange } from "./types.js";
-import { ANALYTICS_NOISE_FILTER, pctRate, rowNum } from "./sqlHelpers.js";
+import { ANALYTICS_NOISE_FILTER, SAFE_DURATION_MS_SQL, pctRate, rowNum } from "./sqlHelpers.js";
 
 export async function computePerformance(range: GrowthTimeRange) {
   const [perfRes, crashRes, errorRes, slowRes, networkRes, activeRes] = await Promise.all([
     db.execute(sql`
       SELECT
-        percentile_cont(0.5) WITHIN GROUP (ORDER BY (props->>'duration_ms')::numeric) FILTER (
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY ${sql.raw(SAFE_DURATION_MS_SQL)}) FILTER (
           WHERE event_name = 'performance_metric' AND props->>'metric' = 'startup_time'
         )::float AS ttfb_ms,
-        percentile_cont(0.5) WITHIN GROUP (ORDER BY (props->>'duration_ms')::numeric) FILTER (
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY ${sql.raw(SAFE_DURATION_MS_SQL)}) FILTER (
           WHERE event_name = 'performance_metric' AND props->>'metric' = 'api_duration'
         )::float AS api_latency_ms
       FROM analytics_events
@@ -33,11 +33,11 @@ export async function computePerformance(range: GrowthTimeRange) {
       SELECT
         coalesce(props->>'screen', props->>'path', 'unknown') AS screen,
         count(*)::int AS cnt,
-        avg((props->>'duration_ms')::numeric)::float AS avg_ms
+        avg(${sql.raw(SAFE_DURATION_MS_SQL)})::float AS avg_ms
       FROM analytics_events
       WHERE event_name = 'performance_metric'
         AND props->>'metric' = 'screen_render'
-        AND (props->>'duration_ms')::numeric > 2000
+        AND ${sql.raw(SAFE_DURATION_MS_SQL)} > 2000
         AND server_ts >= ${range.start.toISOString()}::timestamptz
         AND server_ts <= ${range.end.toISOString()}::timestamptz
       GROUP BY 1 ORDER BY cnt DESC LIMIT 10

@@ -1,21 +1,17 @@
 import { crashEventsTable, db } from "@workspace/db";
 import { gte, sql } from "drizzle-orm";
 import { getSourceMappingForFingerprint } from "./source-mappings.js";
+import { crashHeatmapWindowStart, crashTimestampIso, type CrashHeatmapWindow } from "./heatmap-window.js";
 import type { CrashHeatmap } from "./types.js";
 
-type HeatmapWindow = CrashHeatmap["window"];
-
-function windowStart(window: HeatmapWindow): Date {
-  const hours = window === "24h" ? 24 : window === "7d" ? 24 * 7 : 24 * 30;
-  return new Date(Date.now() - hours * 60 * 60 * 1000);
-}
+type HeatmapWindow = CrashHeatmapWindow;
 
 export async function computeCrashHeatmap(
   window: HeatmapWindow = "7d",
 ): Promise<CrashHeatmap> {
-  const since = windowStart(window);
+  const since = crashHeatmapWindowStart(window);
 
-  const [componentRows, routeRows, fpRows] = await Promise.all([
+  const [componentRows, routeRows, fpRows, boundRows] = await Promise.all([
     db
       .select({
         name: sql<string>`coalesce(${crashEventsTable.meta}->>'component', split_part(${crashEventsTable.readableFingerprint}, '|', 1))`,
@@ -46,6 +42,14 @@ export async function computeCrashHeatmap(
       .groupBy(crashEventsTable.readableFingerprint)
       .orderBy(sql`count(*) desc`)
       .limit(30),
+    db
+      .select({
+        total: sql<number>`count(*)::int`,
+        earliest: sql<Date | string | null>`min(${crashEventsTable.timestamp})`,
+        latest: sql<Date | string | null>`max(${crashEventsTable.timestamp})`,
+      })
+      .from(crashEventsTable)
+      .where(gte(crashEventsTable.timestamp, since)),
   ]);
 
   const hookCounts = new Map<string, number>();
@@ -73,9 +77,14 @@ export async function computeCrashHeatmap(
       .slice(0, 15)
       .map(([name, count]) => ({ name, count }));
 
+  const bounds = boundRows[0];
   return {
     generatedAt: new Date().toISOString(),
     window,
+    windowStart: since.toISOString(),
+    eventCount: Number(bounds?.total ?? 0),
+    earliest: crashTimestampIso(bounds?.earliest),
+    latest: crashTimestampIso(bounds?.latest),
     components: componentRows.map((r) => ({
       name: r.name,
       count: Number(r.count),

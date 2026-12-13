@@ -1,5 +1,6 @@
 import { crashEventsTable, db } from "@workspace/db";
 import { and, gte, sql } from "drizzle-orm";
+import { crashTimestampIso } from "./heatmap-window.js";
 import {
   computeCrashSeverity,
   computeRecoverySuccessRate,
@@ -74,8 +75,8 @@ export async function aggregateCrashFingerprints(
       affectedUsers: Number(row.affected_users ?? 0),
       affectedChildren: Number(row.affected_children ?? 0),
       affectedRoutes,
-      firstSeen: row.first_seen.toISOString(),
-      lastSeen: row.last_seen.toISOString(),
+      firstSeen: crashTimestampIso(row.first_seen) ?? new Date().toISOString(),
+      lastSeen: crashTimestampIso(row.last_seen) ?? new Date().toISOString(),
       recoverySuccessRate,
       severity: computeCrashSeverity({
         count24h,
@@ -100,7 +101,7 @@ export async function computeGlobalRecoveryRate(): Promise<number> {
     .where(
       and(
         gte(crashEventsTable.timestamp, since7d),
-        sql`coalesce((${crashEventsTable.meta}->>'selfHealing')::boolean, false) = true`,
+        sql`lower(coalesce(${crashEventsTable.meta}->>'selfHealing', '')) IN ('true', 't', '1', 'yes', 'y', 'on')`,
       ),
     );
 

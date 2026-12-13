@@ -8,8 +8,16 @@ const LONG_REQUEST_TIMEOUT_MS = Number(
 );
 /** Audio/TTS health probes stream from OpenAI + GCS — exceed default 5s API timeout. */
 const HEALTH_PROBE_TIMEOUT_MS = Number(process.env.API_HEALTH_PROBE_TIMEOUT_MS ?? "15000");
+/** Admin analytics reads scan more than one row. 5s was returning 504 before the query finished. */
+const ADMIN_READ_TIMEOUT_MS = Number(process.env.API_ADMIN_READ_TIMEOUT_MS ?? "20000");
 
 /** Deep health probes (OpenAI TTS stream, Drive list, etc.). */
+const ADMIN_READ_PATH_PREFIXES = [
+  "/api/admin/growth",
+  "/api/admin/analytics",
+  "/api/admin/crash-intelligence",
+];
+
 const HEALTH_PROBE_PATH_PREFIXES = [
   "/api/healthz/audio",
   "/api/healthz/tts",
@@ -41,6 +49,9 @@ function resolveTimeoutMs(req: Request): number {
   const path = req.originalUrl?.split("?")[0] ?? "";
   if (HEALTH_PROBE_PATH_PREFIXES.some((prefix) => path.startsWith(prefix))) {
     return HEALTH_PROBE_TIMEOUT_MS;
+  }
+  if (ADMIN_READ_PATH_PREFIXES.some((prefix) => path.startsWith(prefix))) {
+    return ADMIN_READ_TIMEOUT_MS;
   }
   if (LONG_RUNNING_PATH_PREFIXES.some((prefix) => path.startsWith(prefix))) {
     return LONG_REQUEST_TIMEOUT_MS;

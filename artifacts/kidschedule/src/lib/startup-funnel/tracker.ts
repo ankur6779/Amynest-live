@@ -18,6 +18,28 @@ import {
   isFirstInstallOpen,
   markFirstInstallOpen,
 } from "./install";
+import {
+  getStartupAttemptState,
+  getStartupBootId,
+  noteStartupAttemptState,
+  noteStartupFailure,
+  resetStartupAttemptForTests,
+  type StartupAttemptState,
+} from "@/lib/startup-attempt";
+
+const STARTUP_STATE_BY_EVENT: Partial<Record<string, StartupAttemptState>> = {
+  webview_created: "webview_initializing",
+  native_bridge_ready: "webview_initializing",
+  webview_page_started: "assets_loading",
+  webview_page_finished: "assets_loading",
+  react_bundle_started: "react_initializing",
+  react_first_render: "react_initializing",
+  firebase_init_started: "firebase_initializing",
+  firebase_init_finished: "firebase_initializing",
+  auth_started: "auth_restoring",
+  auth_finished: "auth_restoring",
+  router_ready: "router_ready",
+};
 
 const firedMilestones = new Set<string>();
 let initialized = false;
@@ -77,6 +99,9 @@ export function trackStartupFunnel(
   const ctx = getStartupFunnelContext();
   const key = milestoneKey(eventName, ctx.session_id);
   const eventType = classifyStartupFunnelEvent(eventName);
+  const mappedState = STARTUP_STATE_BY_EVENT[eventName];
+  if (mappedState) noteStartupAttemptState(mappedState);
+  const failure = eventType === "failure" ? noteStartupFailure(eventName) : null;
 
   if (eventType === "milestone" && !options.allowDuplicate) {
     if (firedMilestones.has(key)) return;
@@ -107,6 +132,11 @@ export function trackStartupFunnel(
       href: window.location.href,
       route: window.location.pathname,
       ...options.meta,
+      boot_id: failure?.bootId ?? getStartupBootId(),
+      startup_state: failure?.state ?? getStartupAttemptState(),
+      ...(failure
+        ? { failure_category: eventName, primary_failure: failure.primary }
+        : {}),
     },
   };
 
@@ -135,6 +165,7 @@ export function trackStartupFunnelFailure(
 export function resetStartupFunnelTelemetryForTests(): void {
   firedMilestones.clear();
   initialized = false;
+  resetStartupAttemptForTests();
 }
 
 declare global {

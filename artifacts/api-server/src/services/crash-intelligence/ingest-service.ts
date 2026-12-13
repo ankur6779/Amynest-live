@@ -28,7 +28,8 @@ export async function persistCrashEvent(
   payload: CrashEventIngestPayload,
 ): Promise<void> {
   const readableFingerprint = resolveReadableFingerprint(payload);
-  const ts = payload.timestamp ? new Date(payload.timestamp) : new Date();
+  const parsedTs = payload.timestamp ? new Date(payload.timestamp) : new Date();
+  const ts = Number.isNaN(parsedTs.getTime()) ? new Date() : parsedTs;
 
   await db.insert(crashEventsTable).values({
     errorId: payload.errorId.slice(0, 64),

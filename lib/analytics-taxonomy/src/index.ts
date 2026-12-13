@@ -698,9 +698,10 @@ export function validateAnalyticsEvent(
     return {
       valid: false,
       reason: "invalid_props",
-      errors: parsed.error.issues.map(
-        (i) => `${i.path.join(".") || "(root)"}: ${i.message}`,
-      ),
+      errors: parsed.error.issues.slice(0, 8).map((issue) => {
+        const path = issue.path.map(String).join(".") || "(root)";
+        return `${path}: ${issue.code}`;
+      }),
     };
   }
   const original =

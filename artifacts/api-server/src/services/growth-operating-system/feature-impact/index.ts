@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import type { GrowthTimeRange } from "../../growth-dashboard/types.js";
-import { ANALYTICS_NOISE_FILTER, pctRate, rowNum } from "../../growth-dashboard/sqlHelpers.js";
+import { ANALYTICS_NOISE_FILTER, SAFE_DURATION_MS_SQL, pctRate, rowNum } from "../../growth-dashboard/sqlHelpers.js";
 
 export type FeatureImpactLabRow = {
   key: string;
@@ -57,7 +57,7 @@ async function featureLabRow(
       count(DISTINCT user_id) FILTER (WHERE true)::int AS mau,
       count(DISTINCT user_id) FILTER (WHERE true)::int AS wau_placeholder,
       count(DISTINCT user_id)::int AS dau_placeholder,
-      avg((props->>'duration_ms')::numeric) FILTER (WHERE props ? 'duration_ms')::float AS avg_ms,
+      avg(${sql.raw(SAFE_DURATION_MS_SQL)}) FILTER (WHERE props ? 'duration_ms')::float AS avg_ms,
       (SELECT count(*)::int FROM repeats) AS repeat_users,
       (SELECT count(*)::int FROM scoped s JOIN trials t ON t.user_id = s.user_id) AS trial_users,
       (SELECT count(*)::int FROM scoped s JOIN subs su ON su.user_id = s.user_id) AS sub_users

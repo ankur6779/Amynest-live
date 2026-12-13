@@ -38,4 +38,22 @@ describe("startup-funnel tracker", () => {
     );
     assert.ok(names.includes("native_splash_started"));
   });
+
+  it("shares one boot id and marks only the first failure as primary", () => {
+    initStartupFunnelTelemetry();
+    clearStartupFunnelQueueForTests();
+    trackStartupFunnel("startup_timeout");
+    trackStartupFunnel("blank_screen_detected");
+    const events = JSON.parse(localStorage.getItem("amynest:startup-funnel:queue:v1") ?? "[]") as Array<{
+      event_name: string;
+      meta?: { boot_id?: string; primary_failure?: boolean; startup_state?: string };
+    }>;
+    const timeout = events.find((event) => event.event_name === "startup_timeout");
+    const blank = events.find((event) => event.event_name === "blank_screen_detected");
+    assert.ok(timeout?.meta?.boot_id);
+    assert.equal(blank?.meta?.boot_id, timeout?.meta?.boot_id);
+    assert.equal(timeout?.meta?.primary_failure, true);
+    assert.equal(blank?.meta?.primary_failure, false);
+    assert.equal(blank?.meta?.startup_state, "recoverable_failure");
+  });
 });

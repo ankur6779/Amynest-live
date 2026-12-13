@@ -6,6 +6,7 @@ import { setAppQueryClient } from "@/lib/app-query-client";
 import { createSelfHealingQueryClient } from "@/lib/self-healing/query-recovery";
 import { installSelfHealingRuntime } from "@/lib/self-healing/install";
 import App from "./App";
+import { ReactInstanceRecovery } from "@/components/react-instance-recovery";
 import "./index.css";
 import "./i18n";
 import "./lib/notification-deep-link";
@@ -134,11 +135,13 @@ function bootstrap(): void {
     }
 
     createRoot(rootEl).render(
-      <QueryClientProvider client={queryClient}>
-        <Suspense fallback={<div>Loading...</div>}>
-          <App />
-        </Suspense>
-      </QueryClientProvider>,
+      <ReactInstanceRecovery>
+        <QueryClientProvider client={queryClient}>
+          <Suspense fallback={<div>Loading...</div>}>
+            <App />
+          </Suspense>
+        </QueryClientProvider>
+      </ReactInstanceRecovery>,
     );
 
     mark("react-rendered");

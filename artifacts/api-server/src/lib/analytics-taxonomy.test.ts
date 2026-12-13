@@ -120,6 +120,35 @@ describe("analytics taxonomy", () => {
     }
   });
 
+  it("accepts onboarding age as a number and as a numeric string", () => {
+    const numeric = validateAnalyticsEvent("onboarding_funnel_event", {
+      step: "child_age",
+      child_age_years: 5,
+      country: "IN",
+    });
+    assert.equal(numeric.valid, true);
+    if (numeric.valid) assert.equal(numeric.props.child_age_years, 5);
+
+    const queuedString = validateAnalyticsEvent("onboarding_funnel_event", {
+      step: "child_age",
+      child_age_years: "5",
+    });
+    assert.equal(queuedString.valid, true);
+    if (queuedString.valid) assert.equal(queuedString.props.child_age_years, 5);
+
+    const rejected = validateAnalyticsEvent("onboarding_funnel_event", {
+      step: "child_age",
+      child_age_years: "not-a-number-token",
+    });
+    assert.equal(rejected.valid, false);
+    if (!rejected.valid) {
+      assert.equal(rejected.reason, "invalid_props");
+      const issues = (rejected.errors ?? []).join(" ");
+      assert.match(issues, /child_age_years/);
+      assert.equal(issues.includes("not-a-number-token"), false);
+    }
+  });
+
   it("validates first-value activation events", () => {
     assert.equal(isKnownAnalyticsEvent("dashboard_view"), true);
     assert.equal(isKnownAnalyticsEvent("routine_cta_clicked"), true);

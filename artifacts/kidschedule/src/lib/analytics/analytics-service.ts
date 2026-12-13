@@ -31,6 +31,17 @@ function detectAuthState(): "authenticated" | "guest" | "unknown" {
   return "guest";
 }
 
+function newAnalyticsEventId(): string {
+  try {
+    if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+      return `ae_${crypto.randomUUID()}`;
+    }
+  } catch {
+    /* fall through */
+  }
+  return `ae_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
 function attachInstallAttribution(props: Record<string, unknown>): void {
   if (typeof localStorage === "undefined") return;
   try {
@@ -194,6 +205,7 @@ export class AnalyticsService {
       props,
       sessionId: this.session.getSessionId(),
       clientTs: new Date().toISOString(),
+      eventId: newAnalyticsEventId(),
     };
 
     this.session.incrementEventCount();
@@ -291,9 +303,14 @@ export class AnalyticsService {
     step: string,
     props: Record<string, string | number | boolean | undefined> = {},
   ): void {
-    const cleaned: Record<string, string | undefined> = {};
+    const cleaned: Record<string, string | number | undefined> = {};
     for (const [k, v] of Object.entries(props)) {
-      if (v !== undefined) cleaned[k] = String(v).slice(0, 64);
+      if (v === undefined || v === null) continue;
+      if (typeof v === "number" && Number.isFinite(v)) {
+        cleaned[k] = v;
+        continue;
+      }
+      cleaned[k] = String(v).slice(0, 64);
     }
     if (funnel === "subscription") {
       this.track("subscription_funnel_event", { step, ...cleaned });

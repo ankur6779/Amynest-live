@@ -13,6 +13,12 @@ import {
   ANALYTICS_MAX_PROPS_BYTES,
 } from "@workspace/analytics-taxonomy";
 import { logger } from "../lib/logger";
+import {
+  normalizeAnalyticsEventId,
+  rememberAnalyticsEventId,
+  wasAnalyticsEventIdClaimed,
+} from "../lib/analytics-event-id.js";
+import { readPgCode } from "../lib/pg-error.js";
 
 export type RawAnalyticsEvent = {
   name: string;
@@ -21,6 +27,7 @@ export type RawAnalyticsEvent = {
   clientTs?: string;
   platform?: string;
   appVersion?: string;
+  eventId?: string;
 };
 
 export type AnalyticsIngestContext = {
@@ -29,11 +36,19 @@ export type AnalyticsIngestContext = {
   appVersion?: string;
 };
 
+export type AnalyticsRejectionIssue = {
+  name: string;
+  reason: "unknown_event" | "invalid_props" | "too_large";
+  paths: string[];
+};
+
 export type AnalyticsIngestSummary = {
   received: number;
   accepted: number;
   rejected: number;
   byReason: { unknown_event: number; invalid_props: number; too_large: number };
+  /** Paths and codes only. Property values are not returned. */
+  issues: AnalyticsRejectionIssue[];
 };
 
 /**
@@ -48,7 +63,17 @@ const quality = {
   rejectedInvalidProps: 0,
   rejectedTooLarge: 0,
   unknownEventNames: new Map<string, number>(),
+  recentInvalidProps: [] as AnalyticsRejectionIssue[],
 };
+
+/** unknown until the first insert tells us whether migration 0052 is applied. */
+let eventIdColumn: "unknown" | "present" | "absent" = "unknown";
+
+function withoutEventId(row: InsertAnalyticsEvent): InsertAnalyticsEvent {
+  if (!row.eventId) return row;
+  const { eventId: _eventId, ...rest } = row;
+  return rest;
+}
 
 function bump(map: Map<string, number>, key: string): void {
   map.set(key, (map.get(key) ?? 0) + 1);
@@ -74,6 +99,7 @@ export async function ingestAnalyticsEvents(
     accepted: 0,
     rejected: 0,
     byReason: { unknown_event: 0, invalid_props: 0, too_large: 0 },
+    issues: [],
   };
 
   const rows: InsertAnalyticsEvent[] = [];
@@ -122,11 +148,31 @@ export async function ingestAnalyticsEvents(
       } else {
         summary.byReason.invalid_props++;
         quality.rejectedInvalidProps++;
+        const issue: AnalyticsRejectionIssue = {
+          name: String(ev.name).slice(0, 64),
+          reason: "invalid_props",
+          paths: (result.errors ?? []).slice(0, 8),
+        };
+        summary.issues.push(issue);
+        quality.recentInvalidProps.push(issue);
+        if (quality.recentInvalidProps.length > 20) {
+          quality.recentInvalidProps.splice(0, quality.recentInvalidProps.length - 20);
+        }
+        logger.warn(
+          { evt: "analytics.invalid_props", eventName: issue.name, paths: issue.paths },
+          "analytics event rejected for invalid props",
+        );
       }
       continue;
     }
 
-    rows.push({
+    const eventId = normalizeAnalyticsEventId(ev.eventId);
+    if (eventId && wasAnalyticsEventIdClaimed(eventId)) {
+      summary.accepted++;
+      continue;
+    }
+
+    const row: InsertAnalyticsEvent = {
       userId: ctx.userId,
       childId: null,
       eventName: result.name,
@@ -136,7 +182,9 @@ export async function ingestAnalyticsEvents(
       platform: (ev.platform ?? ctx.platform)?.slice(0, 32) ?? null,
       appVersion: (ev.appVersion ?? ctx.appVersion)?.slice(0, 32) ?? null,
       clientTs: toDateOrNull(ev.clientTs),
-    });
+    };
+    if (eventId && eventIdColumn !== "absent") row.eventId = eventId;
+    rows.push(row);
     if (result.name === "first_open") {
       skipFirstOpen = true;
     }
@@ -146,19 +194,53 @@ export async function ingestAnalyticsEvents(
     const CHUNK = 50;
     let insertError: unknown = null;
     for (let i = 0; i < rows.length; i += CHUNK) {
-      const chunk = rows.slice(i, i + CHUNK);
+      const source = rows.slice(i, i + CHUNK);
+      const chunk = source.map((row) =>
+        eventIdColumn === "absent" ? withoutEventId(row) : row,
+      );
       try {
         await db.insert(analyticsEventsTable).values(chunk);
+        if (eventIdColumn === "unknown" && source.some((row) => row.eventId)) {
+          eventIdColumn = "present";
+        }
+        for (const row of source) rememberAnalyticsEventId(row.eventId ?? null);
         summary.accepted += chunk.length;
         quality.accepted += chunk.length;
       } catch (err) {
         insertError = err;
-        for (const row of chunk) {
+        if (readPgCode(err) === "42703") eventIdColumn = "absent";
+        for (const row of source) {
+          const payload = eventIdColumn === "absent" ? withoutEventId(row) : row;
           try {
-            await db.insert(analyticsEventsTable).values(row);
+            await db.insert(analyticsEventsTable).values(payload);
+            rememberAnalyticsEventId(row.eventId ?? null);
             summary.accepted += 1;
             quality.accepted += 1;
           } catch (rowErr) {
+            const code = readPgCode(rowErr);
+            if (code === "23505") {
+              rememberAnalyticsEventId(row.eventId ?? null);
+              summary.accepted += 1;
+              quality.accepted += 1;
+              continue;
+            }
+            if (code === "42703" && row.eventId) {
+              eventIdColumn = "absent";
+              try {
+                await db.insert(analyticsEventsTable).values(withoutEventId(row));
+                rememberAnalyticsEventId(row.eventId);
+                summary.accepted += 1;
+                quality.accepted += 1;
+                continue;
+              } catch (retryErr) {
+                summary.rejected += 1;
+                logger.warn(
+                  { err: retryErr, evt: "analytics.row_insert_failed", eventName: row.eventName, userId: ctx.userId },
+                  "analytics single-row insert failed",
+                );
+                continue;
+              }
+            }
             summary.rejected += 1;
             logger.warn(
               { err: rowErr, evt: "analytics.row_insert_failed", eventName: row.eventName, userId: ctx.userId },
@@ -186,6 +268,7 @@ export type AnalyticsQualitySnapshot = {
   rejected: { unknownEvent: number; invalidProps: number; tooLarge: number };
   invalidRate: number;
   topUnknownEventNames: Array<{ name: string; count: number }>;
+  recentInvalidProps: AnalyticsRejectionIssue[];
 };
 
 export function getAnalyticsQuality(): AnalyticsQualitySnapshot {
@@ -209,6 +292,7 @@ export function getAnalyticsQuality(): AnalyticsQualitySnapshot {
     },
     invalidRate: total === 0 ? 0 : Math.round((rejected / total) * 1000) / 1000,
     topUnknownEventNames,
+    recentInvalidProps: quality.recentInvalidProps.slice(-20),
   };
 }
 
@@ -220,4 +304,5 @@ export function resetAnalyticsQuality(): void {
   quality.rejectedInvalidProps = 0;
   quality.rejectedTooLarge = 0;
   quality.unknownEventNames.clear();
+  quality.recentInvalidProps = [];
 }

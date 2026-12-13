@@ -2,7 +2,13 @@ import { sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import { PLAN_PRICES, RAZORPAY_PLAN_PRICES_INR } from "../subscriptionService.js";
 import type { GrowthTimeRange, TrendValue } from "./types.js";
-import { ANALYTICS_NOISE_FILTER, pctChange, rowNum } from "./sqlHelpers.js";
+import {
+  ANALYTICS_NOISE_FILTER,
+  SAFE_DURATION_MS_SQL,
+  analyticsCoverageStart,
+  pctChange,
+  rowNum,
+} from "./sqlHelpers.js";
 
 function trend(current: number, previous: number): TrendValue {
   return { value: current, previous, changePct: pctChange(current, previous) };
@@ -26,6 +32,7 @@ export async function computeKpis(range: GrowthTimeRange): Promise<Record<string
   const end = range.end.toISOString();
   const prevStart = range.previousStart.toISOString();
   const prevEnd = range.previousEnd.toISOString();
+  const coverageStart = analyticsCoverageStart(range).toISOString();
 
   const [activeRes, sessionRes, newUsersRes, returningRes, opensRes, subsRes, crashRes, revenueRes, purchaseRes, refundsRes] =
     await Promise.all([
@@ -37,15 +44,19 @@ export async function computeKpis(range: GrowthTimeRange): Promise<Record<string
           count(DISTINCT user_id) FILTER (WHERE server_ts >= (${end}::timestamptz - interval '30 day'))::int AS mau
         FROM analytics_events
         WHERE ${ANALYTICS_NOISE_FILTER}
+          AND server_ts >= ${coverageStart}::timestamptz
+          AND server_ts <= ${end}::timestamptz
       `),
       db.execute(sql`
         SELECT
           count(DISTINCT session_id) FILTER (WHERE server_ts >= ${start}::timestamptz AND server_ts <= ${end}::timestamptz AND session_id IS NOT NULL)::int AS sessions,
           count(DISTINCT session_id) FILTER (WHERE server_ts >= ${prevStart}::timestamptz AND server_ts <= ${prevEnd}::timestamptz AND session_id IS NOT NULL)::int AS sessions_prev,
-          coalesce(avg((props->>'duration_ms')::numeric) FILTER (WHERE event_name = 'session_end' AND server_ts >= ${start}::timestamptz AND server_ts <= ${end}::timestamptz AND props ? 'duration_ms'), 0)::float AS avg_session_ms,
-          coalesce(avg((props->>'duration_ms')::numeric) FILTER (WHERE event_name = 'session_end' AND server_ts >= ${prevStart}::timestamptz AND server_ts <= ${prevEnd}::timestamptz AND props ? 'duration_ms'), 0)::float AS avg_session_ms_prev
+          coalesce(avg(${sql.raw(SAFE_DURATION_MS_SQL)}) FILTER (WHERE event_name = 'session_end' AND server_ts >= ${start}::timestamptz AND server_ts <= ${end}::timestamptz AND props ? 'duration_ms'), 0)::float AS avg_session_ms,
+          coalesce(avg(${sql.raw(SAFE_DURATION_MS_SQL)}) FILTER (WHERE event_name = 'session_end' AND server_ts >= ${prevStart}::timestamptz AND server_ts <= ${prevEnd}::timestamptz AND props ? 'duration_ms'), 0)::float AS avg_session_ms_prev
         FROM analytics_events
         WHERE ${ANALYTICS_NOISE_FILTER}
+          AND server_ts >= ${coverageStart}::timestamptz
+          AND server_ts <= ${end}::timestamptz
       `),
       db.execute(sql`
         SELECT
@@ -77,6 +88,8 @@ export async function computeKpis(range: GrowthTimeRange): Promise<Record<string
           count(DISTINCT user_id) FILTER (WHERE event_name = 'app_open' AND server_ts >= ${prevStart}::timestamptz AND server_ts <= ${prevEnd}::timestamptz)::int AS app_opens_prev
         FROM analytics_events
         WHERE ${ANALYTICS_NOISE_FILTER}
+          AND server_ts >= ${prevStart}::timestamptz
+          AND server_ts <= ${end}::timestamptz
       `),
       db.execute(sql`
         SELECT
@@ -107,7 +120,9 @@ export async function computeKpis(range: GrowthTimeRange): Promise<Record<string
           count(DISTINCT user_id) FILTER (WHERE server_ts >= ${start}::timestamptz AND server_ts <= ${end}::timestamptz)::int AS revenue_events,
           count(DISTINCT user_id) FILTER (WHERE server_ts >= ${prevStart}::timestamptz AND server_ts <= ${prevEnd}::timestamptz)::int AS revenue_events_prev
         FROM analytics_events
-        WHERE (event_name = 'upgrade_completed'
+        WHERE server_ts >= ${prevStart}::timestamptz
+          AND server_ts <= ${end}::timestamptz
+          AND (event_name = 'upgrade_completed'
           OR (event_name = 'subscription_funnel_event' AND props->>'step' = 'purchase_success'))
           AND ${ANALYTICS_NOISE_FILTER}
       `),

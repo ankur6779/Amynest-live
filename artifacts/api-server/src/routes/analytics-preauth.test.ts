@@ -97,6 +97,7 @@ describe("unsigned preauth-events route (no Firebase auth)", () => {
       accepted: 1,
       rejected: 0,
       byReason: { unknown_event: 0, invalid_props: 0, too_large: 0 },
+      issues: [],
       rejectedPreauthPolicy: 0,
     }));
     const res = await post(
@@ -119,6 +120,7 @@ describe("unsigned preauth-events route (no Firebase auth)", () => {
       accepted: 0,
       rejected: 0,
       byReason: { unknown_event: 0, invalid_props: 0, too_large: 0 },
+      issues: [],
       rejectedPreauthPolicy: 0,
     }));
     const res = await post(
