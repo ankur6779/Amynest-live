@@ -97,14 +97,23 @@ export function StartupWatchdogGate({ children }: { children: ReactNode }) {
         source: "startup_watchdog_gate",
         ...diagnosticsToTelemetry(diag),
       });
-      trackStartupFunnel("startup_timeout", {
-        meta: { source: "startup_watchdog_gate" },
-      });
       const visibleText =
         typeof document !== "undefined" ? (document.body?.innerText ?? "") : "";
-      if (isStartupSurfaceBlank(visibleText)) {
+      const surfaceBlank = isStartupSurfaceBlank(visibleText);
+      trackStartupFunnel("startup_timeout", {
+        meta: {
+          source: "startup_watchdog_gate",
+          surface: surfaceBlank ? "empty" : "loading",
+        },
+      });
+      if (surfaceBlank) {
         trackStartupFunnel("blank_screen_detected", {
-          meta: { source: "startup_watchdog_gate", surface: "empty" },
+          meta: {
+            source: "startup_watchdog_gate",
+            surface: "empty",
+            root_cause: "startup_timeout",
+            diagnostic: true,
+          },
         });
       }
 
