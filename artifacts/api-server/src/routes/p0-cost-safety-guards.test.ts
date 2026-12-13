@@ -47,6 +47,18 @@ describe("P0 cost safety — route wiring", () => {
     assert.match(src, /infantExploreMutationGate\(\)/);
     assert.match(src, /aiUsageGate/);
   });
+
+  it("GET /routines list-enrich soft-gates ai_query and dedupes jobs", () => {
+    const src = readRouteSource("routines.ts");
+    assert.match(src, /getFeatureUsage\(userId, "ai_query"\)/);
+    assert.match(src, /FREE_FEATURE_LIMITS\.ai_query/);
+    assert.match(src, /listEnrichAiAllowed/);
+    assert.match(src, /routines\.enrich_meals/);
+    assert.match(
+      src,
+      /deterministicJobId:\s*`routines-enrich-meals:\$\{r\.id\}`/,
+    );
+  });
 });
 
 const dbIntegrationOk = await isDbIntegrationAvailable();

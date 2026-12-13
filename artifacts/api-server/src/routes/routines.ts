@@ -20,7 +20,9 @@ import type { CustomRecipeEntry } from "../lib/routine-templates.js";
 import {
   getOrCreateSubscription,
   isPremiumNow,
+  getFeatureUsage,
   FREE_LIMITS,
+  FREE_FEATURE_LIMITS,
 } from "../services/subscriptionService";
 import { routineGenerateGate } from "../middlewares/featureGate.js";
 import {
@@ -2360,21 +2362,47 @@ router.get("/routines", async (req, res): Promise<void> => {
     return { foodType, allergies, foodStyle, subCuisine, region: null, ageGroup };
   };
 
-  // Fire enrichment concurrently for all routines that need it, then update DB.
-  // Each routine gets its own Promise keyed by id so we can await them per-row.
-  for (const r of results) {
-    if (!needsEnrichment(r.items as RoutineItem[])) continue;
-    const ctx = buildChildEnrichCtx(r.childId);
-    const { wrapJobInput } = await import("../queue/ai-job-payload.js");
-    void enqueueAiJob(
-      "routines.enrich_meals",
-      userId,
-      wrapJobInput("routines/list-enrich", {
-        routineId: r.id,
-        items: r.items,
-        ctx,
-      }),
+  // Fire enrichment for routines that need it (background; response not delayed).
+  // Cost safety: sibling meal AI routes meter `ai_query` via applyFeatureGate.
+  // List-enrich must not remint past the FREE daily cap after meals/coach AI
+  // is exhausted — soft-skip (still return the list). Premium bypasses the cap.
+  // deterministicJobId prevents GET stampede → N parallel OpenAI jobs per routine.
+  let listEnrichAiAllowed = true;
+  try {
+    const sub = await getOrCreateSubscription(userId);
+    if (!isPremiumNow(sub)) {
+      const used = await getFeatureUsage(userId, "ai_query");
+      listEnrichAiAllowed = used < FREE_FEATURE_LIMITS.ai_query;
+    }
+  } catch (err) {
+    // Fail closed on entitlement errors: skip OpenAI backfill, still return list.
+    logger.error(
+      {
+        evt: "routines.list_enrich_gate_failed_closed",
+        userId,
+        message: err instanceof Error ? err.message : String(err),
+      },
+      "List meal enrich entitlement check failed; skipping OpenAI enqueue",
     );
+    listEnrichAiAllowed = false;
+  }
+
+  if (listEnrichAiAllowed) {
+    const { wrapJobInput } = await import("../queue/ai-job-payload.js");
+    for (const r of results) {
+      if (!needsEnrichment(r.items as RoutineItem[])) continue;
+      const ctx = buildChildEnrichCtx(r.childId);
+      void enqueueAiJob(
+        "routines.enrich_meals",
+        userId,
+        wrapJobInput("routines/list-enrich", {
+          routineId: r.id,
+          items: r.items,
+          ctx,
+        }),
+        { deterministicJobId: `routines-enrich-meals:${r.id}` },
+      );
+    }
   }
 
   res.json(
