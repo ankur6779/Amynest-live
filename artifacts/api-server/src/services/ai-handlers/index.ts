@@ -4,7 +4,11 @@ import { handleMealsJob } from "./meals.js";
 import { handleInfantJob } from "./infant.js";
 
 /** Domain AI jobs (worker only — not openai.chat / tts). */
-export async function dispatchAiJob(type: string, payload: unknown): Promise<unknown> {
+export async function dispatchAiJob(
+  type: string,
+  payload: unknown,
+  opts?: { userId?: string },
+): Promise<unknown> {
   const { routeName, input } = unwrapJobPayload(payload);
   console.log("Processing:", routeName);
 
@@ -147,12 +151,20 @@ export async function dispatchAiJob(type: string, payload: unknown): Promise<unk
 
     case "static-audio.generate": {
       const { runStaticAudioGenerate } = await import("../domain-ai/static-audio-runners.js");
-      return runStaticAudioGenerate(input as Parameters<typeof runStaticAudioGenerate>[0]);
+      const staticInput = input as Parameters<typeof runStaticAudioGenerate>[0];
+      return runStaticAudioGenerate({
+        ...staticInput,
+        userId: opts?.userId ?? staticInput.userId,
+      });
     }
 
     case "audio.warmup": {
       const { runAudioWarmup } = await import("../domain-ai/audio-warmup-runner.js");
-      return runAudioWarmup(input as Parameters<typeof runAudioWarmup>[0]);
+      const warmupInput = input as Parameters<typeof runAudioWarmup>[0];
+      return runAudioWarmup({
+        ...warmupInput,
+        userId: opts?.userId ?? warmupInput.userId,
+      });
     }
 
     case "smart-math-tricks.ai_generate": {
