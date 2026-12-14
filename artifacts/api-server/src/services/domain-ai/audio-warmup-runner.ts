@@ -19,6 +19,8 @@ import { generateAndPersistStaticPhrase } from "../staticAudioGeneration.js";
 import { readGcsObjectBytes, readStaticAudioFromGcs, MIN_TTS_BYTES } from "../ttsAudioStore.js";
 import { getSpellingGcsObjectPath } from "@workspace/spelling-audio";
 import { runStaticAudioGenerate } from "./static-audio-runners.js";
+import type { TtsGenerationContext } from "../ttsGenerate.js";
+import { isTtsRateLimitedError } from "../ttsCostGuardService.js";
 
 export type AudioWarmupModule =
   | "stories"
@@ -44,6 +46,11 @@ export const AUDIO_WARMUP_MODULE_CAPS: Record<AudioWarmupModule, number> = {
 export type AudioWarmupInput = {
   module: AudioWarmupModule;
   maxAssets?: number;
+  /**
+   * Job-stamped auth user. Required so cache-miss TTS charges
+   * usage_daily.tts_generation (FREE50 / PREMIUM500). Omitting it remints.
+   */
+  userId?: string;
   hints?: {
     spellingWords?: string[];
     storyIds?: string[];
@@ -119,7 +126,10 @@ function studyZonePhrases(limit: number, studyTexts?: string[]): StaticPhrase[] 
   return out;
 }
 
-async function warmStaticPhrases(phrases: StaticPhrase[]): Promise<{
+async function warmStaticPhrases(
+  phrases: StaticPhrase[],
+  generationCtx?: TtsGenerationContext,
+): Promise<{
   verified: number;
   generated: number;
   failed: number;
@@ -139,25 +149,54 @@ async function warmStaticPhrases(phrases: StaticPhrase[]): Promise<{
       continue;
     }
 
-    const buffer = await generateAndPersistStaticPhrase(text, mode, "audio_warmup");
-    if (buffer && buffer.byteLength >= MIN_TTS_BYTES) {
-      generated += 1;
-      cdnWarmed += 1;
-      continue;
-    }
+    try {
+      const buffer = await generateAndPersistStaticPhrase(
+        text,
+        mode,
+        "audio_warmup",
+        generationCtx,
+      );
+      if (buffer && buffer.byteLength >= MIN_TTS_BYTES) {
+        generated += 1;
+        cdnWarmed += 1;
+        continue;
+      }
 
-    const raced = await readStaticAudioFromGcs(hash).catch(() => null);
-    if (raced && raced.byteLength >= MIN_TTS_BYTES) {
-      verified += 1;
-      cdnWarmed += 1;
-      continue;
-    }
+      const raced = await readStaticAudioFromGcs(hash).catch(() => null);
+      if (raced && raced.byteLength >= MIN_TTS_BYTES) {
+        verified += 1;
+        cdnWarmed += 1;
+        continue;
+      }
 
-    const worker = await runStaticAudioGenerate({ text, mode, source: "audio_warmup" });
-    if (worker?.bytes && worker.bytes >= MIN_TTS_BYTES) {
-      generated += 1;
-      cdnWarmed += 1;
-    } else {
+      const worker = await runStaticAudioGenerate({
+        text,
+        mode,
+        source: "audio_warmup",
+        userId: generationCtx?.userId,
+      });
+      if (worker?.bytes && worker.bytes >= MIN_TTS_BYTES) {
+        generated += 1;
+        cdnWarmed += 1;
+      } else {
+        failed += 1;
+      }
+    } catch (err) {
+      // Daily/burst TTS quota — stop the batch so remaining phrases do not spend.
+      if (isTtsRateLimitedError(err)) {
+        logger.info(
+          {
+            evt: "audio_warmup.tts_rate_limited",
+            userId: generationCtx?.userId,
+            reason: err.reason,
+            generated,
+            remaining: phrases.length - verified - generated - failed,
+          },
+          "audio warmup stopped on TTS quota",
+        );
+        failed += phrases.length - verified - generated - failed;
+        break;
+      }
       failed += 1;
     }
   }
@@ -263,6 +302,10 @@ async function resolveDiscoveryPaths(worldId: string | undefined, limit: number)
 export async function runAudioWarmup(input: AudioWarmupInput): Promise<AudioWarmupResult> {
   const limit = cap(input.module, input.maxAssets);
   const hints = input.hints ?? {};
+  const generationCtx =
+    input.userId && input.userId !== "system" && input.userId !== "anonymous"
+      ? { userId: input.userId, route: "audio/warmup" as const }
+      : undefined;
 
   let phrases: StaticPhrase[] = [];
   let libraryPaths: string[] = [];
@@ -304,7 +347,7 @@ export async function runAudioWarmup(input: AudioWarmupInput): Promise<AudioWarm
   }
 
   const staticResult = phrases.length
-    ? await warmStaticPhrases(phrases)
+    ? await warmStaticPhrases(phrases, generationCtx)
     : { verified: 0, generated: 0, failed: 0, cdnWarmed: 0 };
 
   const libraryResult = libraryPaths.length

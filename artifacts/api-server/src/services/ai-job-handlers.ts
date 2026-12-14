@@ -45,7 +45,7 @@ export async function runAiJobHandler(
       });
     default: {
       const { dispatchAiJob } = await import("./ai-handlers/index.js");
-      return dispatchAiJob(type, payload);
+      return dispatchAiJob(type, payload, { userId: opts?.userId });
     }
   }
 }
