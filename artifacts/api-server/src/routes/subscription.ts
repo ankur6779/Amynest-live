@@ -541,6 +541,35 @@ router.post("/subscription/webhook", asyncRoute(async (req, res): Promise<void> 
       metadata: { eventType: event.type, appliedFrom, isPremium: applied.isPremium },
     });
 
+    // Restore referral paid promotion lost when webhook moved off activateSubscription
+    // onto V2 snapshot sync (bbab005b). Razorpay still marks via activateSubscription;
+    // Play/App Store paid conversions must hit ensureReferralPaidMarked here or the
+    // referrer's paid milestone never advances (computeEarnedMilestones stays 0).
+    const referralPaidRcEvents = new Set([
+      "INITIAL_PURCHASE",
+      "RENEWAL",
+      "PRODUCT_CHANGE",
+      "UNCANCELLATION",
+    ]);
+    if (event.type && referralPaidRcEvents.has(event.type) && userId) {
+      try {
+        const {
+          ensureReferralPaidMarked,
+          revenueCatCountsForReferralPaid,
+        } = await import("../services/referralService.js");
+        await ensureReferralPaidMarked(
+          userId,
+          revenueCatCountsForReferralPaid({
+            type: event.type,
+            period_type: event.period_type,
+            price: event.price,
+          }),
+        );
+      } catch {
+        // best-effort — entitlement apply already succeeded
+      }
+    }
+
     const classification = classifyRevenueCatWebhook({
       type: event.type,
       period_type: event.period_type,
