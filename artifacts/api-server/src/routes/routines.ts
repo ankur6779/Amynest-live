@@ -2363,6 +2363,7 @@ router.get("/routines", async (req, res): Promise<void> => {
   // Fire enrichment concurrently for all routines that need it, then update DB.
   // Each routine gets its own Promise keyed by id so we can await them per-row.
   for (const r of results) {
+    if ((r as { customized?: boolean }).customized) continue;
     if (!needsEnrichment(r.items as RoutineItem[])) continue;
     const ctx = buildChildEnrichCtx(r.childId);
     const { wrapJobInput } = await import("../queue/ai-job-payload.js");

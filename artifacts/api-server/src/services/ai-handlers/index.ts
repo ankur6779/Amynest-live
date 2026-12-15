@@ -30,19 +30,37 @@ export async function dispatchAiJob(type: string, payload: unknown): Promise<unk
       const { enrichMealOptionsWithAi } = await import("../../routes/routines.js");
       const { getOpenAiClient } = await import("../ai-runtime.js");
       const { db, routinesTable } = await import("@workspace/db");
-      const { eq } = await import("drizzle-orm");
+      const { and, eq } = await import("drizzle-orm");
       const p = input as {
         routineId: number;
         items: ScheduleItem[];
         ctx: import("../../routes/routines.js").EnrichCtx;
       };
-      const openai = await getOpenAiClient();
-      const enriched = await enrichMealOptionsWithAi(p.items, p.ctx, openai);
-      const changed = enriched.some((it, i) => it.notes !== (p.items[i] as { notes?: string })?.notes);
-      if (changed) {
-        await db.update(routinesTable).set({ items: enriched }).where(eq(routinesTable.id, p.routineId));
+      // Never apply a stale job payload: parents may PATCH items (customized=true)
+      // after GET /routines enqueued this job.
+      const [row] = await db
+        .select({ items: routinesTable.items, customized: routinesTable.customized })
+        .from(routinesTable)
+        .where(eq(routinesTable.id, p.routineId))
+        .limit(1);
+      if (!row || row.customized) {
+        return { routineId: p.routineId, changed: false, skipped: row ? "customized" : "not_found" };
       }
-      return { routineId: p.routineId, changed };
+      const currentItems = row.items as ScheduleItem[];
+      const openai = await getOpenAiClient();
+      const enriched = await enrichMealOptionsWithAi(currentItems, p.ctx, openai);
+      const changed = enriched.some(
+        (it, i) => it.notes !== (currentItems[i] as { notes?: string })?.notes,
+      );
+      if (changed) {
+        const updated = await db
+          .update(routinesTable)
+          .set({ items: enriched })
+          .where(and(eq(routinesTable.id, p.routineId), eq(routinesTable.customized, false)))
+          .returning({ id: routinesTable.id });
+        return { routineId: p.routineId, changed: updated.length > 0 };
+      }
+      return { routineId: p.routineId, changed: false };
     }
 
     case "spelling.ai_generate": {
