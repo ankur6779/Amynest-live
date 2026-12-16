@@ -29,6 +29,7 @@ import {
   recoverPremiumOwnerForAuth,
   resolveSubscriptionOwnerUserId,
 } from "./userIdentityService.js";
+import { shouldRefuseCrossIdActivatePeriodRegression } from "./activate-subscription-guards.js";
 
 /** Best-effort server-side subscription funnel events (auto-trials skip the client). */
 export async function trackServerSubscriptionFunnel(
@@ -1023,6 +1024,33 @@ export async function activateSubscription(
     }
     return existing;
   }
+
+  // Distinct from open #241 (same providerSubscriptionId shorter period):
+  // create-subscription never cancels a prior Razorpay id, so a second
+  // checkout / delayed charged for sub_B can arrive while sub_A still holds a
+  // longer currentPeriodEnd. Unconditional UPDATE by userId would truncate
+  // the paid window and rebind providerSubscriptionId to the shorter sub.
+  if (
+    shouldRefuseCrossIdActivatePeriodRegression(existing, {
+      providerSubscriptionId: opts.providerSubscriptionId,
+      periodEnd: opts.periodEnd,
+    })
+  ) {
+    const { logger } = await import("../lib/logger.js");
+    logger.warn(
+      {
+        userId,
+        plan,
+        existingProviderSubscriptionId: existing.providerSubscriptionId ?? null,
+        incomingProviderSubscriptionId: opts.providerSubscriptionId ?? null,
+        existingPeriodEnd: existing.currentPeriodEnd?.toISOString() ?? null,
+        incomingPeriodEnd: opts.periodEnd?.toISOString() ?? null,
+      },
+      "[subscription] refused activateSubscription cross-id period regression",
+    );
+    return existing;
+  }
+
   const provider = opts.provider ?? "none";
   // Paid providers must include a future period end — prevents permanent premium
   // when webhooks/sync omit expiration_at_ms or expires_date.
