@@ -29,6 +29,7 @@ import {
   cancelSubscription as rzpCancelSubscription,
   verifySubscriptionPaymentSignature,
   verifyWebhookSignature,
+  resolveRazorpayWebhookEventId,
   razorpayConfigured,
   planEnv as rzpPlanEnv,
   razorpayPlanIdToPlan,
@@ -1120,14 +1121,18 @@ router.post("/subscription/razorpay/webhook", asyncRoute(async (req, res): Promi
   }
 
   const body = req.body ?? {};
-  const eventId: string | undefined = body.id;
+  // Prefer x-razorpay-event-id (documented delivery id, stable across retries).
+  // Official subscription samples omit top-level body.id — relying on body.id
+  // alone 400s real charged/activated deliveries before activateSubscription.
+  const eventId = resolveRazorpayWebhookEventId({
+    headerEventId: req.headers["x-razorpay-event-id"],
+    bodyId: body.id,
+  });
   const eventType: string | undefined = body.event;
 
-  // Razorpay always stamps webhook payloads with `id`. If it's missing the
-  // payload is malformed and we have no key to dedupe on — refuse rather
-  // than silently process without idempotency protection. Razorpay treats
-  // 4xx as a permanent failure and won't retry, which is what we want for
-  // a malformed body.
+  // Without a delivery id we cannot safely dedupe. Refuse rather than process
+  // without idempotency. Razorpay retries every non-2xx for up to 24h, then
+  // disables the endpoint — ops must fix the payload/header contract.
   if (!eventId) {
     res.status(400).json({ error: "missing_event_id" });
     return;

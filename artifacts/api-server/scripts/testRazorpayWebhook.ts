@@ -79,9 +79,12 @@ function buildEvent(
   subId: string,
   userId: string,
   eventId: string,
+  opts?: { includeBodyId?: boolean },
 ): string {
   const now = Math.floor(Date.now() / 1000);
-  return JSON.stringify({
+  // Official Razorpay subscription samples omit top-level `id`; the delivery
+  // id lives in x-razorpay-event-id. Default smoke payloads match that shape.
+  const envelope: Record<string, unknown> = {
     entity: "event",
     event: eventType,
     contains: ["subscription", "payment"],
@@ -101,22 +104,29 @@ function buildEvent(
         entity: { id: "pay_smoke_test", amount: 19900, currency: "INR" },
       },
     },
-    id: eventId,
     created_at: now,
-  });
+  };
+  if (opts?.includeBodyId) {
+    envelope.id = eventId;
+  }
+  return JSON.stringify(envelope);
 }
 
 async function sendWebhook(
   body: string,
-  overrideSig?: string,
+  opts?: { overrideSig?: string; eventId?: string },
 ): Promise<{ status: number; json: WebhookResponse }> {
-  const sig = overrideSig ?? sign(body);
+  const sig = opts?.overrideSig ?? sign(body);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "X-Razorpay-Signature": sig,
+  };
+  if (opts?.eventId) {
+    headers["x-razorpay-event-id"] = opts.eventId;
+  }
   const r = await fetch(`${BASE}/api/subscription/razorpay/webhook`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Razorpay-Signature": sig,
-    },
+    headers,
     body,
   });
   return { status: r.status, json: (await r.json()) as WebhookResponse };
@@ -172,26 +182,31 @@ async function main() {
   // ── 2. Bad signature rejected ─────────────────────────────────
   console.log("\n[2] Security — tampered signature rejected (expect 401)");
   const badPlanId = PLAN_IDS.monthly ?? "plan_unknown";
-  const badPayload = buildEvent("subscription.charged", badPlanId, "sub_bad", "user_bad", `evt_bad_${run}`);
-  const badResult = await sendWebhook(badPayload, "0".repeat(64));
+  const badEventId = `evt_bad_${run}`;
+  const badPayload = buildEvent("subscription.charged", badPlanId, "sub_bad", "user_bad", badEventId);
+  const badResult = await sendWebhook(badPayload, {
+    overrideSig: "0".repeat(64),
+    eventId: badEventId,
+  });
   assert("tampered signature → HTTP 401", badResult.status === 401);
 
-  // ── 3. subscription.charged for all three plans ───────────────
-  console.log("\n[3] subscription.charged — all plans");
+  // ── 3. subscription.charged for all three plans (header-only id) ─
+  console.log("\n[3] subscription.charged — all plans (x-razorpay-event-id, no body.id)");
   for (const [key, planId] of Object.entries(PLAN_IDS)) {
     if (!planId) {
       assert(`${key} charged event applied`, false, "plan ID missing");
       continue;
     }
     const userId = `user_smoke_${key}_${run}`;
+    const eventId = `evt_charged_${key}_${run}`;
     const body = buildEvent(
       "subscription.charged",
       planId,
       `sub_smoke_${key}`,
       userId,
-      `evt_charged_${key}_${run}`,
+      eventId,
     );
-    const result = await sendWebhook(body);
+    const result = await sendWebhook(body, { eventId });
     const j = result.json;
     const applied = j.ok && "applied" in j && j.applied?.plan != null;
     assert(`${key} charged → HTTP 200 applied`, result.status === 200 && applied, j);
@@ -201,14 +216,15 @@ async function main() {
   console.log("\n[4] subscription.cancelled");
   const cancelUserId = `user_smoke_monthly_${run}`;
   const cancelPlanId = PLAN_IDS.monthly ?? "plan_unknown";
+  const cancelEventId = `evt_cancelled_${run}`;
   const cancelBody = buildEvent(
     "subscription.cancelled",
     cancelPlanId,
     "sub_smoke_monthly",
     cancelUserId,
-    `evt_cancelled_${run}`,
+    cancelEventId,
   );
-  const cancelResult = await sendWebhook(cancelBody);
+  const cancelResult = await sendWebhook(cancelBody, { eventId: cancelEventId });
   assert(
     "cancelled event → HTTP 200 applied",
     cancelResult.status === 200 && cancelResult.json.ok,
@@ -219,19 +235,38 @@ async function main() {
   console.log("\n[5] Idempotency — same event_id sent 3×");
   const idemUserId = `user_smoke_idem_${run}`;
   const idemPlanId = PLAN_IDS.monthly ?? "plan_unknown";
+  const idemEventId = `evt_idem_fixed_${run}`;
   const idemBody = buildEvent(
     "subscription.charged",
     idemPlanId,
     "sub_idem",
     idemUserId,
-    `evt_idem_fixed_${run}`,
+    idemEventId,
   );
-  const r1 = await sendWebhook(idemBody);
-  const r2 = await sendWebhook(idemBody);
-  const r3 = await sendWebhook(idemBody);
+  const r1 = await sendWebhook(idemBody, { eventId: idemEventId });
+  const r2 = await sendWebhook(idemBody, { eventId: idemEventId });
+  const r3 = await sendWebhook(idemBody, { eventId: idemEventId });
   assert("first delivery → applied", r1.json.ok && "applied" in r1.json);
   assert("second delivery → duplicate", r2.json.ok && "duplicate" in r2.json && r2.json.duplicate === true);
   assert("third delivery → duplicate", r3.json.ok && "duplicate" in r3.json && r3.json.duplicate === true);
+
+  // ── 6. Legacy body.id still accepted when header absent ───────
+  console.log("\n[6] Legacy body.id fallback (no x-razorpay-event-id)");
+  const legacyEventId = `evt_legacy_body_${run}`;
+  const legacyBody = buildEvent(
+    "subscription.charged",
+    PLAN_IDS.monthly ?? "plan_unknown",
+    "sub_legacy",
+    `user_smoke_legacy_${run}`,
+    legacyEventId,
+    { includeBodyId: true },
+  );
+  const legacyResult = await sendWebhook(legacyBody);
+  assert(
+    "body.id-only delivery → HTTP 200 applied",
+    legacyResult.status === 200 && legacyResult.json.ok && "applied" in legacyResult.json,
+    legacyResult.json,
+  );
 
   // ── Summary ───────────────────────────────────────────────────
   console.log("\n" + "─".repeat(60));

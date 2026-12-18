@@ -168,6 +168,29 @@ export function verifyWebhookSignature(
   return timingSafeEq(expected, signature);
 }
 
+/**
+ * Razorpay's documented idempotency key for webhook deliveries is the
+ * `x-razorpay-event-id` header (stable across retries). Official subscription
+ * webhook samples do not include a top-level body `id` — only entity /
+ * account_id / event / payload / created_at. Prefer the header; fall back to
+ * `body.id` for legacy/smoke payloads that still stamp one.
+ */
+export function resolveRazorpayWebhookEventId(input: {
+  headerEventId?: string | string[] | undefined;
+  bodyId?: unknown;
+}): string | null {
+  const fromHeader = Array.isArray(input.headerEventId)
+    ? input.headerEventId[0]
+    : input.headerEventId;
+  if (typeof fromHeader === "string" && fromHeader.trim().length > 0) {
+    return fromHeader.trim();
+  }
+  if (typeof input.bodyId === "string" && input.bodyId.trim().length > 0) {
+    return input.bodyId.trim();
+  }
+  return null;
+}
+
 function timingSafeEq(a: string, b: string): boolean {
   const ab = Buffer.from(a);
   const bb = Buffer.from(b);
