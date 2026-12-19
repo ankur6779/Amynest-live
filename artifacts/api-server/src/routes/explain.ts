@@ -11,6 +11,7 @@ import { z } from "zod/v4";
 import { randomUUID } from "node:crypto";
 
 import { getAuth } from "../lib/auth";
+import { applyFeatureGate } from "../middlewares/featureGate.js";
 import {
   explainRoutine,
   explainMeal,
@@ -20,6 +21,23 @@ import {
 
 
 const router: IRouter = Router();
+
+/**
+ * withNarrative enqueues explain.narrative → OpenAI chat. Other Amy AI
+ * routes meter that via aiUsageGate; without the same reserve here, an
+ * exhausted FREE user remints past ai_query (FREE10) by POSTing
+ * withNarrative:true (UI currently sends false, but the API honors true).
+ */
+async function assertAiQueryForNarrative(
+  req: Parameters<typeof applyFeatureGate>[0],
+  res: Parameters<typeof applyFeatureGate>[1],
+): Promise<boolean> {
+  let allowed = false;
+  await applyFeatureGate(req, res, "ai_query", () => {
+    allowed = true;
+  });
+  return allowed;
+}
 
 // ── In-memory audit log (per-process; 50 entries per user, FIFO) ──────────
 const auditLog = new Map<string, ExplanationAuditEntry[]>();
@@ -122,6 +140,7 @@ router.post("/explain/routine", async (req, res) => {
   const result = explainRoutine(context as ExplanationContext, sourceEngine);
 
   if (withNarrative && result.factors.length > 0) {
+    if (!(await assertAiQueryForNarrative(req, res))) return;
     result.aiNarrative = await generateNarrative(result.summary, result.factors, auth.userId);
   }
 
@@ -153,6 +172,7 @@ router.post("/explain/meal", async (req, res) => {
   const result = explainMeal(context as ExplanationContext, sourceEngine);
 
   if (withNarrative && result.factors.length > 0) {
+    if (!(await assertAiQueryForNarrative(req, res))) return;
     result.aiNarrative = await generateNarrative(result.summary, result.factors, auth.userId);
   }
 
