@@ -47,6 +47,20 @@ describe("P0 cost safety — route wiring", () => {
     assert.match(src, /infantExploreMutationGate\(\)/);
     assert.match(src, /aiUsageGate/);
   });
+
+  it("explain withNarrative meters ai_query via applyFeatureGate", () => {
+    const src = readRouteSource("explain.ts");
+    assert.match(src, /assertAiQueryForNarrative/);
+    assert.match(src, /applyFeatureGate\(req, res, "ai_query"/);
+    assert.match(src, /withNarrative && result\.factors\.length > 0/);
+    // Both routine and meal narrative paths must gate before OpenAI enqueue.
+    const narrativeBlocks = src.split("withNarrative && result.factors.length > 0");
+    assert.ok(narrativeBlocks.length >= 3, "expected routine + meal narrative branches");
+    for (const block of narrativeBlocks.slice(1)) {
+      const beforeGenerate = block.slice(0, block.indexOf("generateNarrative"));
+      assert.match(beforeGenerate, /assertAiQueryForNarrative/);
+    }
+  });
 });
 
 const dbIntegrationOk = await isDbIntegrationAvailable();
