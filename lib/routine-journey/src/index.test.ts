@@ -4,6 +4,7 @@ import {
   ROUTINE_JOURNEY_FREE_GENERATIONS,
   canGenerateRoutine,
   computeRoutineJourneyAccess,
+  isRecordedRoutineGeneration,
   migrateLegacyRoutineUsage,
 } from "./index.ts";
 
@@ -54,5 +55,28 @@ describe("routine-journey", () => {
     const migrated = migrateLegacyRoutineUsage(2);
     assert.deepEqual(migrated.completedDays, [1, 2]);
     assert.equal(migrated.generationsCompleted.length, 2);
+  });
+
+  it("only treats journey-recorded child+date as free regenerations", () => {
+    const recorded = [
+      {
+        childId: 7,
+        date: "2026-12-18",
+        journeyDay: 1,
+        completedAt: new Date().toISOString(),
+      },
+    ];
+    assert.equal(
+      isRecordedRoutineGeneration(recorded, 7, "2026-12-18"),
+      true,
+    );
+    assert.equal(
+      isRecordedRoutineGeneration(recorded, 7, "2026-12-19"),
+      false,
+    );
+    assert.equal(
+      isRecordedRoutineGeneration(recorded, 8, "2026-12-18"),
+      false,
+    );
   });
 });

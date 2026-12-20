@@ -19,6 +19,12 @@ describe("expired-trial entitlement leak — fail-closed architecture", () => {
     assert.match(featureGate, /decision: "UNKNOWN"/);
   });
 
+  it("routineGenerateGate free regen keys journey records, not routines rows", () => {
+    const featureGate = readSrc("../../middlewares/featureGate.ts");
+    assert.match(featureGate, /hasRecordedRoutineGeneration/);
+    assert.doesNotMatch(featureGate, /routinesTable/);
+  });
+
   it("hub module gate uses the authoritative resolver and existing journey", () => {
     const hub = readSrc("../hubModuleGateService.ts");
     assert.match(hub, /resolveEntitlementDecision/);

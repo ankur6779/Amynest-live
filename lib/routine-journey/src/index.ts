@@ -114,6 +114,21 @@ export function canGenerateRoutine(opts: {
   return opts.access.isFreePeriod && !opts.access.isLocked;
 }
 
+/**
+ * Free regenerations are allowed only for child+date pairs that already burned a
+ * journey slot. A routines-table row alone is not enough — otherwise a locked
+ * free user can DELETE a saved day, POST a stub for a new date, and remint AI.
+ */
+export function isRecordedRoutineGeneration(
+  generationsCompleted: RoutineGenerationRecord[],
+  childId: number,
+  date: string,
+): boolean {
+  return generationsCompleted.some(
+    (g) => g.childId === childId && g.date === date,
+  );
+}
+
 /** Map legacy lifetime usage counter (0–2) into journey state. */
 export function migrateLegacyRoutineUsage(usageCount: number): {
   completedDays: number[];
