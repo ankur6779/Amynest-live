@@ -1,8 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
-import { and, eq } from "drizzle-orm";
 import { getAuth } from "../lib/auth";
 import { logger } from "../lib/logger.js";
-import { db, routinesTable } from "@workspace/db";
 import {
   getOrCreateSubscription,
   isPremiumNow,
@@ -23,8 +21,10 @@ import {
  *   { error: "feature_locked", feature, message, limit, used }
  */
 /**
- * Routine generation gate — premium bypass; regenerating a saved child+date
- * does not burn a free slot; otherwise uses the 3-day journey quota.
+ * Routine generation gate — premium bypass; regenerating a child+date that
+ * already burned a free journey slot does not burn another; otherwise uses
+ * the 3-day journey quota. A routines-table row alone is not enough (stub
+ * POST after delete must not remint past lock).
  */
 export function routineGenerateGate() {
   return async function routineGenerateGateMw(
@@ -45,26 +45,24 @@ export function routineGenerateGate() {
       }
 
       const body = req.body as { childId?: number; date?: string } | undefined;
+      const {
+        assertRoutineCanGenerate,
+        hasRecordedRoutineGeneration,
+        recordRoutineGeneration,
+      } = await import("../services/routineJourneyService.js");
+
       if (typeof body?.childId === "number" && typeof body?.date === "string") {
-        const existing = await db
-          .select({ id: routinesTable.id })
-          .from(routinesTable)
-          .where(
-            and(
-              eq(routinesTable.childId, body.childId),
-              eq(routinesTable.date, body.date),
-            ),
-          )
-          .limit(1);
-        if (existing.length > 0) {
+        const alreadyBurned = await hasRecordedRoutineGeneration(
+          userId,
+          body.childId,
+          body.date,
+        );
+        if (alreadyBurned) {
           next();
           return;
         }
       }
 
-      const { assertRoutineCanGenerate, recordRoutineGeneration } = await import(
-        "../services/routineJourneyService.js"
-      );
       const gate = await assertRoutineCanGenerate(userId);
       if (!gate.ok) {
         res.status(402).json({

@@ -5,6 +5,7 @@ import {
   ROUTINE_JOURNEY_FREE_GENERATIONS,
   canGenerateRoutine,
   computeRoutineJourneyAccess,
+  isRecordedRoutineGeneration,
   migrateLegacyRoutineUsage,
   normaliseRoutineCompletedDays,
   normaliseRoutineGenerations,
@@ -182,6 +183,17 @@ export async function assertRoutineCanGenerate(
   return { ok: false, status };
 }
 
+/** True when this child+date already burned a free journey generation slot. */
+export async function hasRecordedRoutineGeneration(
+  userId: string,
+  childId: number,
+  date: string,
+): Promise<boolean> {
+  const row = await ensureRoutineJourney(userId);
+  const generationsCompleted = normaliseRoutineGenerations(row.generationsCompleted);
+  return isRecordedRoutineGeneration(generationsCompleted, childId, date);
+}
+
 export async function recordRoutineGeneration(
   userId: string,
   childId: number,
@@ -205,10 +217,7 @@ export async function recordRoutineGeneration(
     return buildStatus(row, false);
   }
 
-  const alreadyRecorded = generationsCompleted.some(
-    (g) => g.childId === childId && g.date === date,
-  );
-  if (alreadyRecorded) {
+  if (isRecordedRoutineGeneration(generationsCompleted, childId, date)) {
     return buildStatus(row, false);
   }
 
