@@ -182,86 +182,224 @@ export async function assertRoutineCanGenerate(
   return { ok: false, status };
 }
 
+export type ReserveRoutineGenerationResult =
+  | { ok: true; reserved: boolean; status: RoutineJourneyStatusResponse }
+  | { ok: false; reserved: false; status: RoutineJourneyStatusResponse };
+
+async function lockRoutineJourneyRow(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  userId: string,
+): Promise<RoutineJourney> {
+  let [row] = await tx
+    .select()
+    .from(routineJourneyTable)
+    .where(eq(routineJourneyTable.userId, userId))
+    .limit(1)
+    .for("update");
+  if (row) return row;
+
+  await tx
+    .insert(routineJourneyTable)
+    .values({ userId })
+    .onConflictDoNothing({ target: routineJourneyTable.userId });
+
+  [row] = await tx
+    .select()
+    .from(routineJourneyTable)
+    .where(eq(routineJourneyTable.userId, userId))
+    .limit(1)
+    .for("update");
+  if (!row) {
+    throw new Error("routine_journey_lock_failed");
+  }
+  logger.info({ evt: "routine_journey.started", userId }, "Routine journey started");
+  return row;
+}
+
+function rebuildCompletedDaysFromGenerations(
+  generations: RoutineGenerationRecord[],
+): number[] {
+  const days = new Set<number>();
+  for (const gen of generations) {
+    if (
+      typeof gen.journeyDay === "number" &&
+      gen.journeyDay >= 1 &&
+      gen.journeyDay <= ROUTINE_JOURNEY_FREE_DAYS
+    ) {
+      days.add(gen.journeyDay);
+    }
+  }
+  return [...days].sort((a, b) => a - b);
+}
+
+/**
+ * Atomically check + consume one free journey slot under row lock.
+ * Call before generation starts (reserve-before-act). `reserved:true`
+ * must be released on non-2xx so failed generates do not burn quota.
+ */
+export async function reserveRoutineGeneration(
+  userId: string,
+  childId: number,
+  date: string,
+): Promise<ReserveRoutineGenerationResult> {
+  const sub = await getOrCreateSubscription(userId);
+  if (isPremiumNow(sub)) {
+    const status = await getRoutineJourneyStatus(userId);
+    return { ok: true, reserved: false, status };
+  }
+
+  return db.transaction(async (tx) => {
+    const row = await lockRoutineJourneyRow(tx, userId);
+    const completedDays = normaliseRoutineCompletedDays(row.completedDays);
+    const generationsCompleted = normaliseRoutineGenerations(row.generationsCompleted);
+    const access = computeRoutineJourneyAccess({
+      isPremium: false,
+      completedDays,
+      startedAt: row.startedAt,
+    });
+
+    const alreadyRecorded = generationsCompleted.some(
+      (g) => g.childId === childId && g.date === date,
+    );
+    if (alreadyRecorded) {
+      return { ok: true, reserved: false, status: buildStatus(row, false) };
+    }
+
+    if (access.isLocked) {
+      return { ok: false, reserved: false, status: buildStatus(row, false) };
+    }
+
+    const journeyDay = access.currentDay;
+    const now = new Date();
+    const nextGeneration: RoutineGenerationRecord = {
+      childId,
+      date,
+      journeyDay,
+      completedAt: now.toISOString(),
+    };
+    const nextGenerations = [...generationsCompleted, nextGeneration];
+
+    let nextCompletedDays = completedDays;
+    if (!completedDays.includes(journeyDay)) {
+      nextCompletedDays = [...completedDays, journeyDay].sort((a, b) => a - b);
+    }
+
+    const journeyFinished =
+      nextCompletedDays.length >= ROUTINE_JOURNEY_FREE_DAYS;
+
+    const [updated] = await tx
+      .update(routineJourneyTable)
+      .set({
+        completedDays: nextCompletedDays,
+        currentDay: journeyFinished ? ROUTINE_JOURNEY_FREE_DAYS + 1 : journeyDay + 1,
+        generationsCompleted: nextGenerations,
+        dayCompletedAt: {
+          ...(typeof row.dayCompletedAt === "object" && row.dayCompletedAt
+            ? row.dayCompletedAt
+            : {}),
+          [String(journeyDay)]: now.toISOString(),
+        },
+        completedAt: journeyFinished ? now : null,
+        updatedAt: now,
+      })
+      .where(eq(routineJourneyTable.userId, userId))
+      .returning();
+
+    logger.info(
+      {
+        evt: journeyFinished
+          ? "routine_journey.finished"
+          : "routine_journey.generation_reserved",
+        userId,
+        day: journeyDay,
+        childId,
+        date,
+      },
+      journeyFinished
+        ? "Routine free journey finished"
+        : "Routine generation reserved",
+    );
+
+    return {
+      ok: true,
+      reserved: true,
+      status: buildStatus(updated ?? row, false),
+    };
+  });
+}
+
+/** Undo a prior reserve after a failed generate (non-2xx). */
+export async function releaseRoutineGeneration(
+  userId: string,
+  childId: number,
+  date: string,
+): Promise<void> {
+  const sub = await getOrCreateSubscription(userId);
+  if (isPremiumNow(sub)) return;
+
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(routineJourneyTable)
+      .where(eq(routineJourneyTable.userId, userId))
+      .limit(1)
+      .for("update");
+    if (!row) return;
+
+    const generationsCompleted = normaliseRoutineGenerations(row.generationsCompleted);
+    const nextGenerations = generationsCompleted.filter(
+      (g) => !(g.childId === childId && g.date === date),
+    );
+    if (nextGenerations.length === generationsCompleted.length) return;
+
+    const nextCompletedDays = rebuildCompletedDaysFromGenerations(nextGenerations);
+    const journeyFinished =
+      nextCompletedDays.length >= ROUTINE_JOURNEY_FREE_DAYS;
+    const now = new Date();
+    const nextCurrentDay = journeyFinished
+      ? ROUTINE_JOURNEY_FREE_DAYS + 1
+      : Math.min(nextCompletedDays.length + 1, ROUTINE_JOURNEY_FREE_DAYS);
+
+    const nextDayCompletedAt: Record<string, string> = {};
+    const prev =
+      typeof row.dayCompletedAt === "object" && row.dayCompletedAt
+        ? row.dayCompletedAt
+        : {};
+    for (const day of nextCompletedDays) {
+      const key = String(day);
+      if (typeof prev[key] === "string") nextDayCompletedAt[key] = prev[key];
+    }
+
+    await tx
+      .update(routineJourneyTable)
+      .set({
+        completedDays: nextCompletedDays,
+        currentDay: nextCurrentDay,
+        generationsCompleted: nextGenerations,
+        dayCompletedAt: nextDayCompletedAt,
+        completedAt: journeyFinished ? row.completedAt ?? now : null,
+        updatedAt: now,
+      })
+      .where(eq(routineJourneyTable.userId, userId));
+
+    logger.info(
+      {
+        evt: "routine_journey.generation_released",
+        userId,
+        childId,
+        date,
+      },
+      "Routine generation reservation released after failed generate",
+    );
+  });
+}
+
+/** @deprecated Prefer reserveRoutineGeneration — kept for call-site clarity. */
 export async function recordRoutineGeneration(
   userId: string,
   childId: number,
   date: string,
 ): Promise<RoutineJourneyStatusResponse> {
-  const sub = await getOrCreateSubscription(userId);
-  if (isPremiumNow(sub)) {
-    return getRoutineJourneyStatus(userId);
-  }
-
-  const row = await ensureRoutineJourney(userId);
-  const completedDays = normaliseRoutineCompletedDays(row.completedDays);
-  const generationsCompleted = normaliseRoutineGenerations(row.generationsCompleted);
-  const access = computeRoutineJourneyAccess({
-    isPremium: false,
-    completedDays,
-    startedAt: row.startedAt,
-  });
-
-  if (access.isLocked) {
-    return buildStatus(row, false);
-  }
-
-  const alreadyRecorded = generationsCompleted.some(
-    (g) => g.childId === childId && g.date === date,
-  );
-  if (alreadyRecorded) {
-    return buildStatus(row, false);
-  }
-
-  const journeyDay = access.currentDay;
-  const now = new Date();
-  const nextGeneration: RoutineGenerationRecord = {
-    childId,
-    date,
-    journeyDay,
-    completedAt: now.toISOString(),
-  };
-  const nextGenerations = [...generationsCompleted, nextGeneration];
-
-  let nextCompletedDays = completedDays;
-  if (!completedDays.includes(journeyDay)) {
-    nextCompletedDays = [...completedDays, journeyDay].sort((a, b) => a - b);
-  }
-
-  const journeyFinished =
-    nextCompletedDays.length >= ROUTINE_JOURNEY_FREE_DAYS;
-
-  await db
-    .update(routineJourneyTable)
-    .set({
-      completedDays: nextCompletedDays,
-      currentDay: journeyFinished ? ROUTINE_JOURNEY_FREE_DAYS + 1 : journeyDay + 1,
-      generationsCompleted: nextGenerations,
-      dayCompletedAt: {
-        ...(typeof row.dayCompletedAt === "object" && row.dayCompletedAt
-          ? row.dayCompletedAt
-          : {}),
-        [String(journeyDay)]: now.toISOString(),
-      },
-      completedAt: journeyFinished ? now : null,
-      updatedAt: now,
-    })
-    .where(eq(routineJourneyTable.userId, userId));
-
-  logger.info(
-    {
-      evt: journeyFinished ? "routine_journey.finished" : "routine_journey.generation_complete",
-      userId,
-      day: journeyDay,
-      childId,
-      date,
-    },
-    journeyFinished ? "Routine free journey finished" : "Routine generation recorded",
-  );
-
-  const [updated] = await db
-    .select()
-    .from(routineJourneyTable)
-    .where(eq(routineJourneyTable.userId, userId))
-    .limit(1);
-  return buildStatus(updated ?? row, false);
+  const result = await reserveRoutineGeneration(userId, childId, date);
+  return result.status;
 }
