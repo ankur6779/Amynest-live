@@ -24,7 +24,9 @@ import {
  */
 /**
  * Routine generation gate — premium bypass; regenerating a saved child+date
- * does not burn a free slot; otherwise uses the 3-day journey quota.
+ * does not burn a free slot; otherwise atomically reserves one of the 3 free
+ * journey slots before the handler runs (reserve-before-act). Failed generates
+ * release the reservation so quota is not burned on 4xx/5xx.
  */
 export function routineGenerateGate() {
   return async function routineGenerateGateMw(
@@ -62,37 +64,52 @@ export function routineGenerateGate() {
         }
       }
 
-      const { assertRoutineCanGenerate, recordRoutineGeneration } = await import(
+      if (typeof body?.childId !== "number" || typeof body?.date !== "string") {
+        res.status(400).json({
+          error: "invalid_body",
+          message: "childId and date are required for free routine generation.",
+        });
+        return;
+      }
+
+      const { reserveRoutineGeneration, releaseRoutineGeneration } = await import(
         "../services/routineJourneyService.js"
       );
-      const gate = await assertRoutineCanGenerate(userId);
-      if (!gate.ok) {
+      const reserve = await reserveRoutineGeneration(
+        userId,
+        body.childId,
+        body.date,
+      );
+      if (!reserve.ok) {
         res.status(402).json({
           error: "routine_locked",
           feature: "routine_generate",
           message:
             "You've used all 3 free routine generations. Upgrade for unlimited routines.",
-          limit: gate.status.access.generationsTotal,
-          used: gate.status.access.generationsUsed,
-          access: gate.status.access,
+          limit: reserve.status.access.generationsTotal,
+          used: reserve.status.access.generationsUsed,
+          access: reserve.status.access,
         });
         return;
       }
 
+      const reserved = reserve.reserved;
+      const reservedChildId = body.childId;
+      const reservedDate = body.date;
       const origEnd = res.end.bind(res);
       let settled = false;
       res.end = function (...args: unknown[]) {
         if (!settled) {
           settled = true;
           if (
-            res.statusCode >= 200 &&
-            res.statusCode < 300 &&
-            typeof body?.childId === "number" &&
-            typeof body?.date === "string"
+            reserved &&
+            (res.statusCode < 200 || res.statusCode >= 300)
           ) {
-            void recordRoutineGeneration(userId, body.childId, body.date).catch(
-              () => undefined,
-            );
+            void releaseRoutineGeneration(
+              userId,
+              reservedChildId,
+              reservedDate,
+            ).catch(() => undefined);
           }
         }
         // @ts-expect-error - express.end has multiple overloads
