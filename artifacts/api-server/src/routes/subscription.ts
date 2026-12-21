@@ -1,6 +1,6 @@
 import { Router, type IRouter, type Request } from "express";
 import { z } from "zod";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db, revenuecatWebhookEventsTable, subscriptionsTable } from "@workspace/db";
 import { getAuth } from "../lib/auth";
 import {
@@ -440,8 +440,27 @@ router.post("/subscription/webhook", asyncRoute(async (req, res): Promise<void> 
     .returning({ eventId: revenuecatWebhookEventsTable.eventId });
 
   if (inserted.length === 0) {
-    res.json({ ok: true, duplicate: true, eventId });
-    return;
+    // A prior attempt may have claimed this id then failed processing (5xx to RC).
+    // Retries must reclaim failed rows; treating every conflict as duplicate would
+    // strand paid users after a transient sync error.
+    const reclaimed = await db
+      .update(revenuecatWebhookEventsTable)
+      .set({
+        processingStatus: "pending",
+        processingError: null,
+        processedAt: null,
+      })
+      .where(
+        and(
+          eq(revenuecatWebhookEventsTable.eventId, eventId),
+          eq(revenuecatWebhookEventsTable.processingStatus, "failed"),
+        ),
+      )
+      .returning({ eventId: revenuecatWebhookEventsTable.eventId });
+    if (reclaimed.length === 0) {
+      res.json({ ok: true, duplicate: true, eventId });
+      return;
+    }
   }
 
   const supportedEvents = new Set([
