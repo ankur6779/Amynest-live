@@ -10,6 +10,7 @@ import { aiUsageGate } from "../middlewares/aiUsageGate.js";
 import { asyncRoute } from "../middlewares/async-route.js";
 import { infantCoachPreviewGate } from "../middlewares/infantCoachPreviewGate.js";
 import { incrementAiUsage } from "../services/subscriptionService.js";
+import { shouldRefundStreamAiQuota } from "../lib/ai-coach-stream-quota.js";
 import {
   COACH_INITIAL_WINS,
   COACH_TOTAL_WINS,
@@ -1084,6 +1085,7 @@ router.post("/ai-coach/stream", infantCoachPreviewGate(), aiUsageGate, asyncRout
 
   let ended = false;
   let planDelivered = false;
+  let aiWorkStarted = false;
   const aiAbort = new AbortController();
   const send = (event: string, data: unknown): void => {
     if (ended) return;
@@ -1104,10 +1106,11 @@ router.post("/ai-coach/stream", infantCoachPreviewGate(), aiUsageGate, asyncRout
     clearInterval(heartbeat);
     aiAbort.abort();
     try { res.end(); } catch { /* noop */ }
-    // Refund the AI quota if the user disconnected before getting any plan.
-    // (When a plan is delivered — even a fallback — we keep the slot consumed
-    // to match the non-streaming endpoint's behaviour.)
-    if (!planDelivered && userId) {
+    // Refund only when disconnect happened before AI work started.
+    // Once enqueued, keep the slot (SSE already returned 200 so featureGate
+    // will not refund) — otherwise abort remints FREE ai_query past the paywall
+    // while the worker still completes the OpenAI call.
+    if (shouldRefundStreamAiQuota({ planDelivered, aiWorkStarted }) && userId) {
       void incrementAiUsage(userId, -1).catch(() => undefined);
     }
   };
@@ -1217,6 +1220,9 @@ ${goalBrief}`;
         wrapJobInput("ai-coach/stream", { systemPrompt, userPrompt }),
       );
       if (enqueued.jobId) {
+        // Mark before await so a disconnect mid-wait cannot refund the slot
+        // while OpenAI work continues in the worker.
+        aiWorkStarted = true;
         const finished = isBullMqActive()
           ? await waitForJobResult(enqueued.jobId, COACH_GATEWAY_TIMEOUT_MS)
           : await waitForJob(enqueued.jobId, COACH_GATEWAY_TIMEOUT_MS);
@@ -1250,9 +1256,15 @@ ${goalBrief}`;
     logger.error({ err }, "ai-coach (stream) queue error");
   }
 
-  // If the user already disconnected, skip post-work entirely. finish() has
-  // already refunded the quota slot.
-  if (ended) return;
+  // Client gone: do not deliver SSE, but still cache a successful AI plan so
+  // the paid OpenAI call is not wasted on the next request.
+  if (ended) {
+    if (aiOk) {
+      memCache.set(cacheKey, { plan, ts: Date.now() });
+      await dbSet(cacheKey, input, plan).catch(() => undefined);
+    }
+    return;
+  }
 
   memCache.set(cacheKey, { plan, ts: Date.now() });
   if (aiOk) await dbSet(cacheKey, input, plan);
