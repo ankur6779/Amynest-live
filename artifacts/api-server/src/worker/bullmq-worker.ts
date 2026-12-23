@@ -6,6 +6,7 @@ import {
 } from "../queue/index.js";
 import { ensureRedisReady, getBullMqRedisConnection, isRedisClosedError, isRedisQueueEnabled, resetRedisConnection } from "../queue/redis.js";
 import { processAiJob } from "./ai-service.js";
+import { resolveAiJobAttemptContext } from "./ai-job-attempt.js";
 
 const CONCURRENCY = Number(process.env.AI_MAX_CONCURRENT_JOBS ?? "5");
 const WORKER_RESTART_COOLDOWN_MS = 15_000;
@@ -48,7 +49,11 @@ export function startBullMqWorker(): Worker<AiJobQueuePayload> {
 
   worker = new Worker<AiJobQueuePayload>(
     AI_JOBS_QUEUE_NAME,
-    async (job) => processAiJob(job.data),
+    async (job) =>
+      processAiJob(
+        job.data,
+        resolveAiJobAttemptContext(job.attemptsMade, job.opts?.attempts),
+      ),
     {
       connection: getBullMqRedisConnection(),
       concurrency: CONCURRENCY,

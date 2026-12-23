@@ -8,6 +8,11 @@ import { runAiJobHandler } from "../services/ai-job-handlers.js";
 import type { AiJobQueuePayload } from "../queue/index.js";
 import { getJobRecord, patchJobRecord, saveJobRecord } from "../queue/job-results.js";
 import type { AiJobRecord } from "../queue/types.js";
+import {
+  isFinalAiJobAttempt,
+  resolveAiJobAttemptContext,
+  type AiJobAttemptContext,
+} from "./ai-job-attempt.js";
 
 const JOB_TIMEOUT_MS = parseEnvMs("AI_JOB_TIMEOUT_MS", AI_CHAT_TIMEOUT_MS);
 
@@ -72,14 +77,31 @@ function speechPayloadRedaction(
 
 /**
  * Process one BullMQ AI job — OpenAI / ElevenLabs with timeout + Redis result storage.
+ *
+ * Intermediate BullMQ failures must keep Redis status non-terminal (`processing`)
+ * so HTTP waiters / featureGate do not treat the job as done and refund quota
+ * while retries can still deliver a completed result.
  */
-export async function processAiJob(data: AiJobQueuePayload): Promise<unknown> {
+export async function processAiJob(
+  data: AiJobQueuePayload,
+  attemptCtx?: AiJobAttemptContext,
+): Promise<unknown> {
   const { jobId, type, userId, payload } = data;
   const started = Date.now();
+  const attempt = attemptCtx ?? resolveAiJobAttemptContext(0, 1);
+  const finalAttempt = isFinalAiJobAttempt(attempt);
 
   console.log("Processing job:", jobId);
   logger.info(
-    { evt: "ai_worker.job_start", jobId, type, userId, memory: getMemorySnapshot() },
+    {
+      evt: "ai_worker.job_start",
+      jobId,
+      type,
+      userId,
+      attempt: attempt.attempt,
+      maxAttempts: attempt.maxAttempts,
+      memory: getMemorySnapshot(),
+    },
     "AI worker job start",
   );
 
@@ -133,6 +155,21 @@ export async function processAiJob(data: AiJobQueuePayload): Promise<unknown> {
           );
           return fallback;
         }
+      }
+      if (!finalAttempt) {
+        logger.warn(
+          {
+            evt: "ai_worker.job_timeout_retrying",
+            jobId,
+            type,
+            timeoutMs,
+            attempt: attempt.attempt,
+            maxAttempts: attempt.maxAttempts,
+            durationMs: Date.now() - started,
+          },
+          "AI job timed out — keeping non-terminal status for BullMQ retry",
+        );
+        throw new Error(`AI job timed out after ${timeoutMs}ms`);
       }
       await patchJobRecord(jobId, {
         status: "timed_out",
@@ -216,6 +253,20 @@ export async function processAiJob(data: AiJobQueuePayload): Promise<unknown> {
         );
         return fallback;
       }
+    }
+    if (!finalAttempt) {
+      logger.warn(
+        {
+          evt: "ai_worker.job_failed_retrying",
+          jobId,
+          type,
+          attempt: attempt.attempt,
+          maxAttempts: attempt.maxAttempts,
+          message: message.slice(0, 300),
+        },
+        "AI job failed — keeping non-terminal status for BullMQ retry",
+      );
+      throw err;
     }
     if (AUDIO_JOB_TYPES.has(type)) {
       logger.error(
