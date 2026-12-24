@@ -197,10 +197,14 @@ async function reserveLoadMoreQuota(
   const sub = await getOrCreateSubscription(userId);
   const isPremium = isPremiumNow(sub);
   const feature = LEARNING_LOAD_MORE_FEATURES[section];
-  const used = await getLoadMoreUsage(userId, feature, isPremium);
   const limit = isPremium ? PREMIUM_LOAD_MORE_DAILY_CAP : FREE_LOAD_MORE_LIFETIME;
 
-  if (used >= limit) {
+  // Atomic reserve-then-check (same pattern as featureGate / incrementFeatureUsage):
+  // increment first so concurrent FREE lifetime-1 (or PREMIUM daily) callers cannot
+  // all pass a stale getLoadMoreUsage read and remint past the paywall.
+  const newCount = await incrementLoadMoreUsage(userId, feature, isPremium);
+  if (newCount > limit) {
+    await refundLoadMoreQuota(userId, section);
     return {
       ok: false,
       status: 402,
@@ -209,11 +213,10 @@ async function reserveLoadMoreQuota(
         : "Upgrade to generate more AI content.",
       feature,
       limit,
-      used,
+      used: limit,
     };
   }
 
-  await incrementLoadMoreUsage(userId, feature, isPremium);
   return { ok: true, isPremium, feature };
 }
 
