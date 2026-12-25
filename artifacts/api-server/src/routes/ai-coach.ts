@@ -820,6 +820,22 @@ async function handleCoachNextWin(req: import("express").Request, res: import("e
   }
   const { input, goal } = parsed;
 
+  // Same topic lock as /coach/generate — next-win must not remint OpenAI for
+  // premium-locked goals via fabricated existingWins after generate 402s.
+  const { assertCoachCanGenerate } = await import(
+    "../services/coachJourneyService.js"
+  );
+  const gate = await assertCoachCanGenerate(userId, goal);
+  if (!gate.ok) {
+    res.status(402).json({
+      error: "coach_locked",
+      feature: "amy_coach",
+      message: "This Amy Coach topic is locked. Upgrade or complete your free journey.",
+      goalAccess: gate.goalAccess,
+    });
+    return;
+  }
+
   const raw = req.body ?? {};
   const sessionId = clip(raw.sessionId, 64);
   if (!sessionId) {

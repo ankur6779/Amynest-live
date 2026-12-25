@@ -48,11 +48,27 @@ describe("P0 entitlement remediation — route guards", () => {
 
   it("gates coach next-win and rewrite-tip behind ai_query", () => {
     const coach = readRouteSource("ai-coach.ts");
-    assert.match(coach, /router\.post\("\/ai-coach\/next-win", aiUsageGate/);
-    assert.match(coach, /router\.post\("\/coach\/next-win", aiUsageGate/);
+    assert.match(
+      coach,
+      /router\.post\("\/ai-coach\/next-win", infantCoachPreviewGate\(\), aiUsageGate/,
+    );
+    assert.match(
+      coach,
+      /router\.post\("\/coach\/next-win", infantCoachPreviewGate\(\), aiUsageGate/,
+    );
 
     const ai = readRouteSource("ai.ts");
     assert.match(ai, /router\.post\("\/ai\/rewrite-tip", aiUsageGate/);
+  });
+
+  it("assertCoachCanGenerate runs inside next-win handler (locked topics 402)", () => {
+    const coach = readRouteSource("ai-coach.ts");
+    const nextWinFn = coach.slice(
+      coach.indexOf("async function handleCoachNextWin"),
+      coach.indexOf("// ─── GET /ai-coach/observability"),
+    );
+    assert.match(nextWinFn, /assertCoachCanGenerate/);
+    assert.match(nextWinFn, /coach_locked/);
   });
 
   it("defers infant feature gate until after cache lookup", () => {
