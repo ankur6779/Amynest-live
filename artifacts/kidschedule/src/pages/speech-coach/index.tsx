@@ -1172,6 +1172,7 @@ function GamesSection({ child, viewMode }: { child: AnyChild; viewMode: SpeechVi
           <SpeechGameRewardsBar key={rewardsTick} childId={child.id} />
           {activeGame ? (
             <SpeechGameFlow
+              key={child.id}
               child={child}
               gameId={activeGame}
               gameTitle={t(
@@ -1682,10 +1683,10 @@ export default function SpeechCoachPage() {
       data-active-path={activePath}
     >
       {activePath === "speech-section-practice" ? (
-        <PronunciationSection child={child} viewMode={viewMode} />
+        <PronunciationSection key={child.id} child={child} viewMode={viewMode} />
       ) : null}
       {activePath === "speech-section-games" ? (
-        <GamesSection child={child} viewMode={viewMode} />
+        <GamesSection key={child.id} child={child} viewMode={viewMode} />
       ) : null}
       {activePath === "speech-section-guidance" ? <GuidanceSection /> : null}
       {activePath === "speech-section-affirmations" ? (
@@ -2313,11 +2314,11 @@ export default function SpeechCoachPage() {
               <MilestonesSection child={child} />
             </>
           ) : null}
-          <PronunciationSection child={child} viewMode={viewMode} />
+          <PronunciationSection key={child.id} child={child} viewMode={viewMode} />
           {viewMode === "parent" ? (
-            <ReadAloudSection child={child} viewMode={viewMode} />
+            <ReadAloudSection key={child.id} child={child} viewMode={viewMode} />
           ) : null}
-          <GamesSection child={child} viewMode={viewMode} />
+          <GamesSection key={child.id} child={child} viewMode={viewMode} />
           {viewMode === "parent" ? (
             <>
               <GuidanceSection />
