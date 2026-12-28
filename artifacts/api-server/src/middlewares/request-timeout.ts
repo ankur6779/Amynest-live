@@ -35,6 +35,9 @@ const LONG_RUNNING_PATH_PREFIXES = [
   "/api/spelling/",
   "/api/explain/",
   "/api/ai/",
+  // Worksheet Studio AI (generate/enhance/copilot/…) — default 5s gateway would
+  // 504+refund ai_query while OpenAI keeps running; client retries remint FREE10.
+  "/api/worksheet-studio/",
 ];
 
 function resolveTimeoutMs(req: Request): number {
