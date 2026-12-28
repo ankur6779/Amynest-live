@@ -105,8 +105,11 @@ router.post(
       userId,
       type: "worksheet.generate",
       payload: wrapJobInput("worksheet-studio/generate", reqBody),
-      // Contract generation may retry OpenAI up to 3 times — allow a longer sync wait in dev.
-      waitMs: 90_000,
+      // Do not sync-wait past the API/gateway budget. A 90s wait on the default 5s
+      // (or even 65s long) timeout returns 504 → featureGate refunds ai_query while
+      // worksheet.generate OpenAI keeps running; client fetchWithRetry on 5xx remints
+      // FREE10. Return 202 promptly; client already polls via readResolvedApiJson.
+      waitMs: 0,
       buildSyncBody: (result) => {
         const job = result as WorksheetAiGenerateJobResult;
         // Safety: never ship an empty/broken document to the client editor.
