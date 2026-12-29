@@ -26,6 +26,7 @@ import {
   reservePremiumDownload,
   type PremiumDownloadWallet,
 } from "../services/premiumDownloadBankService.js";
+import { reserveHubDownloadLedgerSlot } from "../services/hubDownloadQuotaService.js";
 
 const router: IRouter = Router();
 
@@ -364,6 +365,62 @@ router.post("/worksheets/download", infantExploreMutationGate(), async (req, res
       downloadWallet: wallet?.enabled ? wallet : undefined,
     });
 
+    // FREE / non-wallet: lock+count+insert atomically (see hubDownloadQuotaService).
+    if (!paidWalletEnabled) {
+      const reserved = await reserveHubDownloadLedgerSlot({
+        kind: "worksheet",
+        userId,
+        childId,
+        fileId,
+        fileName: file.name,
+        dailyLimit,
+        lifetimeLimit: premium ? null : LIFETIME_LIMIT,
+      });
+
+      if (reserved.status === "lifetime_limit") {
+        res.status(402).json({
+          error: "lifetime_limit_reached",
+          lifetimeQuota: {
+            limit: LIFETIME_LIMIT,
+            used: reserved.lifetimeUsed,
+            remaining: 0,
+          },
+        });
+        return;
+      }
+
+      if (reserved.status === "daily_limit") {
+        res.status(429).json({
+          error: "daily_limit_reached",
+          dailyQuota: {
+            limit: dailyLimit,
+            used: reserved.dailyUsed,
+            remaining: 0,
+          },
+        });
+        return;
+      }
+
+      setHubQuotaHeaders(
+        res,
+        buildQuotaHeaders(reserved.dailyUsed, reserved.lifetimeUsed, downloadWallet),
+      );
+
+      const streamed = await streamDrivePdfToExpress(res, fileId, file.name);
+      if (!streamed) {
+        if (reserved.status === "inserted") {
+          await db
+            .delete(worksheetDownloadsTable)
+            .where(eq(worksheetDownloadsTable.id, reserved.id));
+        }
+        if (!res.headersSent) {
+          res.status(502).json({ error: "stream_failed" });
+        }
+        return;
+      }
+      return;
+    }
+
     const [existing] = await db
       .select({ id: worksheetDownloadsTable.id })
       .from(worksheetDownloadsTable)
@@ -385,40 +442,16 @@ router.post("/worksheets/download", infantExploreMutationGate(), async (req, res
       return;
     }
 
-    if (!premium && lifetimeUsed >= LIFETIME_LIMIT) {
-      res.status(402).json({
-        error: "lifetime_limit_reached",
-        lifetimeQuota: {
-          limit: LIFETIME_LIMIT,
-          used: lifetimeUsed,
-          remaining: 0,
-        },
-      });
-      return;
-    }
-
-    let premiumReservation:
-      | Awaited<ReturnType<typeof reservePremiumDownload>>
-      | null = null;
-
-    if (paidWalletEnabled) {
-      premiumReservation = await reservePremiumDownload(userId);
-      if (!premiumReservation.ok) {
-        res.status(429).json({
-          error: "daily_limit_reached",
-          dailyQuota: {
-            limit: premiumReservation.wallet.maxAvailable,
-            used: premiumReservation.wallet.dailyUsed,
-            remaining: premiumReservation.wallet.availableToday,
-          },
-          downloadWallet: premiumReservation.wallet,
-        });
-        return;
-      }
-    } else if (used >= dailyLimit) {
+    const premiumReservation = await reservePremiumDownload(userId);
+    if (!premiumReservation.ok) {
       res.status(429).json({
         error: "daily_limit_reached",
-        dailyQuota: { limit: dailyLimit, used, remaining: 0 },
+        dailyQuota: {
+          limit: premiumReservation.wallet.maxAvailable,
+          used: premiumReservation.wallet.dailyUsed,
+          remaining: premiumReservation.wallet.availableToday,
+        },
+        downloadWallet: premiumReservation.wallet,
       });
       return;
     }
@@ -448,15 +481,9 @@ router.post("/worksheets/download", infantExploreMutationGate(), async (req, res
       throw insertErr;
     }
 
-    const dailyUsedAfter = used + 1;
-    const lifetimeUsedAfter = lifetimeUsed + 1;
     setHubQuotaHeaders(
       res,
-      buildQuotaHeaders(
-        dailyUsedAfter,
-        lifetimeUsedAfter,
-        premiumReservation?.ok ? premiumReservation.wallet : downloadWallet,
-      ),
+      buildQuotaHeaders(used + 1, lifetimeUsed + 1, premiumReservation.wallet),
     );
 
     const streamed = await streamDrivePdfToExpress(res, fileId, file.name);
@@ -466,7 +493,7 @@ router.post("/worksheets/download", infantExploreMutationGate(), async (req, res
           .delete(worksheetDownloadsTable)
           .where(eq(worksheetDownloadsTable.id, insertedId));
       }
-      if (premiumReservation?.ok && premiumReservation.source === "bank") {
+      if (premiumReservation.source === "bank") {
         await refundPremiumDownloadBankDebit(userId);
       }
       if (!res.headersSent) {

@@ -26,6 +26,7 @@ import {
   reservePremiumDownload,
   type PremiumDownloadWallet,
 } from "../services/premiumDownloadBankService.js";
+import { reserveHubDownloadLedgerSlot } from "../services/hubDownloadQuotaService.js";
 
 const router: IRouter = Router();
 
@@ -361,6 +362,65 @@ router.post("/coloring/download", infantExploreMutationGate(), async (req, res):
       downloadWallet: wallet?.enabled ? wallet : undefined,
     });
 
+    // Paid wallet path keeps reservePremiumDownload (atomic bank debit).
+    // FREE / non-wallet path must lock+count+insert together — a stale
+    // getDaily/Lifetime count then insert remints past daily/lifetime caps
+    // under concurrent downloads of different fileIds.
+    if (!paidWalletEnabled) {
+      const reserved = await reserveHubDownloadLedgerSlot({
+        kind: "coloring",
+        userId,
+        childId,
+        fileId,
+        fileName: file.name,
+        dailyLimit,
+        lifetimeLimit: premium ? null : LIFETIME_LIMIT,
+      });
+
+      if (reserved.status === "lifetime_limit") {
+        res.status(402).json({
+          error: "lifetime_limit_reached",
+          lifetimeQuota: {
+            limit: LIFETIME_LIMIT,
+            used: reserved.lifetimeUsed,
+            remaining: 0,
+          },
+        });
+        return;
+      }
+
+      if (reserved.status === "daily_limit") {
+        res.status(429).json({
+          error: "daily_limit_reached",
+          dailyQuota: {
+            limit: dailyLimit,
+            used: reserved.dailyUsed,
+            remaining: 0,
+          },
+        });
+        return;
+      }
+
+      setHubQuotaHeaders(
+        res,
+        buildQuotaHeaders(reserved.dailyUsed, reserved.lifetimeUsed, downloadWallet),
+      );
+
+      const streamed = await streamDrivePdfToExpress(res, fileId, file.name);
+      if (!streamed) {
+        if (reserved.status === "inserted") {
+          await db
+            .delete(coloringDownloadsTable)
+            .where(eq(coloringDownloadsTable.id, reserved.id));
+        }
+        if (!res.headersSent) {
+          res.status(502).json({ error: "stream_failed" });
+        }
+        return;
+      }
+      return;
+    }
+
     const [existing] = await db
       .select({ id: coloringDownloadsTable.id })
       .from(coloringDownloadsTable)
@@ -383,40 +443,16 @@ router.post("/coloring/download", infantExploreMutationGate(), async (req, res):
       return;
     }
 
-    if (!premium && lifetimeUsed >= LIFETIME_LIMIT) {
-      res.status(402).json({
-        error: "lifetime_limit_reached",
-        lifetimeQuota: {
-          limit: LIFETIME_LIMIT,
-          used: lifetimeUsed,
-          remaining: 0,
-        },
-      });
-      return;
-    }
-
-    let premiumReservation:
-      | Awaited<ReturnType<typeof reservePremiumDownload>>
-      | null = null;
-
-    if (paidWalletEnabled) {
-      premiumReservation = await reservePremiumDownload(userId);
-      if (!premiumReservation.ok) {
-        res.status(429).json({
-          error: "daily_limit_reached",
-          dailyQuota: {
-            limit: premiumReservation.wallet.maxAvailable,
-            used: premiumReservation.wallet.dailyUsed,
-            remaining: premiumReservation.wallet.availableToday,
-          },
-          downloadWallet: premiumReservation.wallet,
-        });
-        return;
-      }
-    } else if (used >= dailyLimit) {
+    const premiumReservation = await reservePremiumDownload(userId);
+    if (!premiumReservation.ok) {
       res.status(429).json({
         error: "daily_limit_reached",
-        dailyQuota: { limit: dailyLimit, used, remaining: 0 },
+        dailyQuota: {
+          limit: premiumReservation.wallet.maxAvailable,
+          used: premiumReservation.wallet.dailyUsed,
+          remaining: premiumReservation.wallet.availableToday,
+        },
+        downloadWallet: premiumReservation.wallet,
       });
       return;
     }
@@ -453,7 +489,7 @@ router.post("/coloring/download", infantExploreMutationGate(), async (req, res):
       buildQuotaHeaders(
         dailyUsedAfter,
         lifetimeUsedAfter,
-        premiumReservation?.ok ? premiumReservation.wallet : downloadWallet,
+        premiumReservation.wallet,
       ),
     );
 
@@ -464,7 +500,7 @@ router.post("/coloring/download", infantExploreMutationGate(), async (req, res):
           .delete(coloringDownloadsTable)
           .where(eq(coloringDownloadsTable.id, insertedId));
       }
-      if (premiumReservation?.ok && premiumReservation.source === "bank") {
+      if (premiumReservation.source === "bank") {
         await refundPremiumDownloadBankDebit(userId);
       }
       if (!res.headersSent) {
