@@ -22,6 +22,9 @@ import {
   removeQuestion,
   resolveAgeBand,
   sessionStats,
+  draftMatchesChild,
+  resolveDraftForPersist,
+  samePtmChildId,
   setMeta,
   setNotes,
   setQuestionResponse,
@@ -86,6 +89,12 @@ function loadDraft(): PtmSession | null {
   }
 }
 
+/** Only surface a draft that belongs to the active hub child. */
+function loadDraftForChild(childId?: string | null): PtmSession | null {
+  const draft = loadDraft();
+  return draftMatchesChild(draft, childId) ? draft : null;
+}
+
 function loadHistory(): PtmSession[] {
   if (typeof window === "undefined") return [];
   try {
@@ -120,7 +129,9 @@ export function PtmPrepAssistant({ child }: Props) {
   const { persist, ready } = usePtmPrepSync();
   const { generateQuestions, generateActions, loading: aiLoading } = usePtmPrepAi(authFetch);
 
-  const [session, setSession] = useState<PtmSession | null>(() => loadDraft());
+  const [session, setSession] = useState<PtmSession | null>(() =>
+    loadDraftForChild(child?.id),
+  );
   const [history, setHistory] = useState<PtmSession[]>(() => loadHistory());
   const [reminders, setReminders] = useState<PtmReminder[]>(() => loadReminders());
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -131,10 +142,10 @@ export function PtmPrepAssistant({ child }: Props) {
 
   useEffect(() => {
     if (!ready) return;
-    setSession(loadDraft());
+    setSession(loadDraftForChild(child?.id));
     setHistory(loadHistory());
     setReminders(loadReminders());
-  }, [ready]);
+  }, [ready, child?.id]);
 
   const saveAll = useCallback(
     (draft: PtmSession | null, hist: PtmSession[], rems: PtmReminder[]) => {
@@ -145,33 +156,26 @@ export function PtmPrepAssistant({ child }: Props) {
 
   useEffect(() => {
     if (!ready) return;
-    saveAll(session, history, reminders);
-  }, [session, history, reminders, ready, saveAll]);
-
-  useEffect(() => {
-    if (!session || !child) return;
-    if (session.childId !== child.id || session.childName !== child.name) {
-      setSession((s) =>
-        s
-          ? setMeta(s, {
-              childId: child.id,
-              childName: child.name,
-            })
-          : s,
-      );
-    }
-  }, [child?.id, child?.name, session]);
+    // Never rewrite session.childId on sibling switch — that silently
+    // re-attributes A's notes under B, then this persist/sync would store it.
+    const draftToPersist = resolveDraftForPersist({
+      session,
+      storedDraft: loadDraft(),
+      activeChildId: child?.id,
+    });
+    saveAll(draftToPersist, history, reminders);
+  }, [session, history, reminders, ready, saveAll, child?.id]);
 
   const draftPreview = useMemo(() => {
-    const d = loadDraft();
-    if (!d || d.stage === "done") return null;
+    const d = loadDraftForChild(child?.id);
+    if (!d) return null;
     const stage = STAGE_LABELS[d.stage]?.title ?? d.stage;
     const selected = d.questions.filter((q) => q.selected).length;
     if (d.stage === "prepare" && selected > 0) {
       return t("components.ptm_prep.resume_with_questions", { count: selected, stage });
     }
     return t("components.ptm_prep.resume_stage", { stage });
-  }, [t, session, ready]);
+  }, [t, session, ready, child?.id]);
 
   const stats = useMemo(() => (session ? sessionStats(session) : null), [session]);
   const amyHint = useMemo(() => (session ? buildAmyHint(session.actions) : null), [session]);
@@ -180,12 +184,17 @@ export function PtmPrepAssistant({ child }: Props) {
     [session, history],
   );
   const visibleHistory = useMemo(
-    () => (child ? history.filter((h) => (h.childId ?? null) === child.id) : history),
+    () =>
+      child
+        ? history.filter((h) => samePtmChildId(h.childId, child.id))
+        : history,
     [history, child],
   );
   const pendingReminders = useMemo(() => {
     const active = activeReminders(reminders);
-    return child ? active.filter((r) => (r.childId ?? null) === child.id) : active;
+    return child
+      ? active.filter((r) => samePtmChildId(r.childId, child.id))
+      : active;
   }, [reminders, child]);
 
   const previousWeakAreas = useMemo(() => {
@@ -204,7 +213,7 @@ export function PtmPrepAssistant({ child }: Props) {
   };
 
   const resumeSession = () => {
-    const d = loadDraft();
+    const d = loadDraftForChild(child?.id);
     if (d) setSession(d);
   };
 

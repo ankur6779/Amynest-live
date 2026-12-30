@@ -3,9 +3,12 @@ import {
   activeReminders,
   buildRemindersFromSession,
   createSession,
+  draftMatchesChild,
   formatPtmSummaryText,
   getQuestionsForAge,
   resolveAgeBand,
+  resolveDraftForPersist,
+  samePtmChildId,
 } from "./index";
 
 describe("ptm-prep age packs", () => {
@@ -57,5 +60,53 @@ describe("ptm-prep reminders and share", () => {
       "2026-06-05",
     );
     expect(due).toHaveLength(1);
+  });
+});
+
+describe("ptm-prep sibling draft ownership", () => {
+  it("compares hub numeric ids with string session childIds", () => {
+    expect(samePtmChildId("42", 42)).toBe(true);
+    expect(samePtmChildId("42", "43")).toBe(false);
+  });
+
+  it("only matches unfinished drafts for the active child", () => {
+    const draft = createSession({ childId: "A", childName: "Ayaan" });
+    expect(draftMatchesChild(draft, "A")).toBe(true);
+    expect(draftMatchesChild(draft, "B")).toBe(false);
+    expect(draftMatchesChild({ ...draft, stage: "done" }, "A")).toBe(false);
+  });
+
+  it("preserves sibling draft when active child has no in-memory session", () => {
+    const siblingDraft = createSession({ childId: "A", childName: "Ayaan" });
+    expect(
+      resolveDraftForPersist({
+        session: null,
+        storedDraft: siblingDraft,
+        activeChildId: "B",
+      }),
+    ).toBe(siblingDraft);
+  });
+
+  it("clears draft when the active child discards their own session", () => {
+    const ownDraft = createSession({ childId: "A", childName: "Ayaan" });
+    expect(
+      resolveDraftForPersist({
+        session: null,
+        storedDraft: ownDraft,
+        activeChildId: "A",
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps the in-memory session when present", () => {
+    const live = createSession({ childId: "B", childName: "Riya" });
+    const stored = createSession({ childId: "A", childName: "Ayaan" });
+    expect(
+      resolveDraftForPersist({
+        session: live,
+        storedDraft: stored,
+        activeChildId: "B",
+      }),
+    ).toBe(live);
   });
 });

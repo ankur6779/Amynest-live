@@ -1,5 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { STORAGE_KEY_DRAFT } from "@workspace/ptm-prep";
 import {
+  getPtmPreviewText,
   isPtmSeason,
   orderEmotionalCards,
   shouldShowPtmSeasonFomoOnHardDayPath,
@@ -31,5 +33,45 @@ describe("hub-support-utils", () => {
   it("sorts health zone tiles with nutrition first", () => {
     const ids = ["health-lab", "nutrition"];
     expect(sortHealthTileIds(ids)).toEqual(["nutrition", "health-lab"]);
+  });
+});
+
+describe("getPtmPreviewText child scope", () => {
+  const store = new Map<string, string>();
+
+  beforeEach(() => {
+    store.clear();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("hides Resume when the stored draft belongs to a sibling", () => {
+    store.set(
+      STORAGE_KEY_DRAFT,
+      JSON.stringify({
+        id: "s1",
+        childId: "A",
+        childName: "Ayaan",
+        date: "2026-12-30",
+        stage: "prepare",
+        questions: [{ id: "q1", category: "academic", text: "How is reading?", selected: true, asked: false }],
+        notes: { teacherFeedback: "", weakAreas: "", suggestions: "" },
+        actions: [],
+        createdAt: Date.now(),
+      }),
+    );
+    expect(getPtmPreviewText("A")).toMatch(/questions ready|Resume/i);
+    expect(getPtmPreviewText("B")).toBeNull();
   });
 });
