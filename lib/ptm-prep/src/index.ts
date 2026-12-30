@@ -616,6 +616,54 @@ export function activeReminders(reminders: PtmReminder[], today = todayKey()): P
   return reminders.filter((r) => !r.dismissedAt && r.dueDate <= today);
 }
 
+/**
+ * Hub child ids may be number-typed at the call site while PtmSession.childId
+ * is stored as a string. Always compare as strings.
+ */
+export function samePtmChildId(
+  a?: string | number | null,
+  b?: string | number | null,
+): boolean {
+  if (a == null || b == null) return false;
+  const left = String(a).trim();
+  const right = String(b).trim();
+  if (!left || !right) return false;
+  return left === right;
+}
+
+/** True when an unfinished draft belongs to the active hub child. */
+export function draftMatchesChild(
+  draft: PtmSession | null | undefined,
+  childId?: string | number | null,
+): boolean {
+  if (!draft || draft.stage === "done") return false;
+  return samePtmChildId(draft.childId, childId);
+}
+
+/**
+ * Single draft slot is shared across siblings. When the open hub child has no
+ * in-memory session (landing / discard), keep another child's stored draft so
+ * sibling chip switches cannot wipe or re-attribute it via persist/sync.
+ */
+export function resolveDraftForPersist(input: {
+  session: PtmSession | null;
+  storedDraft: PtmSession | null;
+  activeChildId?: string | number | null;
+}): PtmSession | null {
+  const { session, storedDraft, activeChildId } = input;
+  if (session) return session;
+  if (!storedDraft) return null;
+  if (activeChildId == null || String(activeChildId).trim() === "") return null;
+  // Discard / complete for this child — clear their draft.
+  if (samePtmChildId(storedDraft.childId, activeChildId)) return null;
+  // Unscoped legacy drafts are claimable by whoever is active; allow clear.
+  if (storedDraft.childId == null || String(storedDraft.childId).trim() === "") {
+    return null;
+  }
+  // Different child's unfinished draft — leave it alone.
+  return storedDraft;
+}
+
 // ─── Cloud sync payload ─────────────────────────────────────────────────────
 
 export interface PtmPrepSyncPayload {

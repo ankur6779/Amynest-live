@@ -1339,7 +1339,7 @@ function ParentingHubPage() {
   const lifeSkillPreview = effectiveChild
     ? getLifeSkillPreviewText(effectiveChild.age, effectiveChild.id)
     : null;
-  const ptmPreview = getPtmPreviewText();
+  const ptmPreview = getPtmPreviewText(effectiveChild?.id);
   const featuredArticle = hubJourney.status?.articleOfDay ?? getArticlesForAgeMonths(totalAgeMonths)[0];
   const articlePreview = featuredArticle
     ? t("parent_hub.support.article_preview", { title: featuredArticle.title })
@@ -1811,8 +1811,8 @@ function ParentingHubPage() {
       if (!shouldRenderHubTileContent("ptm-prep", totalAgeMonths, isTwoPlus || earlyAccessBypass)) return null;
       return <FeatureGate reason="hub_locked" locked={isHubLocked("hub_ptm_prep")} journeySoft={journeySoftLock} childName={effectiveChild.name} isInfant={isInfant}>
           <ParentSupportPremiumSection id="ptm-prep" highlighted={false} title={t("parent_hub.web_tiles.ptm-prep.title")} description={t("parent_hub.web_tiles.ptm-prep.description")} tryFree={tryFreeFor("hub_ptm_prep")} preview={ptmPreview ?? undefined} onOpen={() => markHubUsed("hub_ptm_prep")}>
-            <HubLazyContent><PtmPrepAssistant child={{
-            id: effectiveChild.id,
+            <HubLazyContent><PtmPrepAssistant key={effectiveChild.id} child={{
+            id: String(effectiveChild.id),
             name: effectiveChild.name,
             age: effectiveChild.age
           }} /></HubLazyContent>
