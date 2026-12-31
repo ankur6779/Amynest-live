@@ -1945,7 +1945,7 @@ function ParentingHubPage() {
       if (!shouldRenderHubTileContent("coloring-books", totalAgeMonths, isTwoPlus || earlyAccessBypass)) return null;
       return <FeatureGate reason="hub_locked" locked={isHubLocked("hub_coloring_books")} journeySoft={journeySoftLock} childName={effectiveChild.name} isInfant={isInfant}>
           <CreativityPremiumSection id="coloring-books" title={t("parent_hub.web_tiles.coloring-books.title")} description={t("parent_hub.web_tiles.coloring-books.description")} tryFree={tryFreeFor("hub_coloring_books")} onOpen={() => markHubUsed("hub_coloring_books")}>
-            <HubLazyContent><ColoringBooks childId={effectiveChild.id} childName={effectiveChild.name} /></HubLazyContent>
+            <HubLazyContent><ColoringBooks key={effectiveChild.id} childId={effectiveChild.id} childName={effectiveChild.name} /></HubLazyContent>
           </CreativityPremiumSection>
         </FeatureGate>;
     }

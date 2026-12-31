@@ -98,6 +98,11 @@ export function ColoringBooks({
       return;
     }
     setLoading(true);
+    // Clear the previous child's list immediately so sibling-chip switches cannot
+    // keep A's cards clickable while B's fetch is in flight (download posts the
+    // live childId and would charge B's quota / grant history).
+    setFiles([]);
+    setPagination(null);
     setListError(null);
     try {
       const res = await authFetch(`/api/coloring/list?childId=${numericChildId}&page=${targetPage}`, {
@@ -235,7 +240,7 @@ export function ColoringBooks({
 
   // ─── Render ──────────────────────────────────────────────────────────────
 
-  if (loading && files.length === 0 && !listError) {
+  if (loading && !listError) {
     return <div className="flex items-center justify-center py-10 text-muted-foreground">
         <Loader2 className="h-5 w-5 animate-spin mr-2" />
         {t("components.coloring_books.loading_coloring_books")}
