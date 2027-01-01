@@ -24,6 +24,10 @@ describe("expired-trial entitlement leak — fail-closed architecture", () => {
     assert.match(hub, /resolveEntitlementDecision/);
     assert.match(hub, /getExistingHubJourneyForAuth/);
     assert.match(hub, /entitlement_unknown/);
+    // Missing-row fallthrough used to skip the 3-day lock forever for direct
+    // API callers. Gate must start the journey on first access, without using
+    // the heavier getHubJourneyStatus path (which also builds Today's Path).
+    assert.match(hub, /ensureHubJourney/);
     assert.doesNotMatch(hub, /getHubJourneyStatus/);
   });
 
