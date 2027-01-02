@@ -84,6 +84,7 @@ export default function LifeSkillsPage() {
 
           {effective && (
             <LifeSkillsZone
+              key={effective.id}
               child={{ id: effective.id, name: effective.name, age: effective.age }}
             />
           )}

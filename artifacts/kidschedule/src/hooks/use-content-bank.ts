@@ -38,10 +38,65 @@ export function useContentBankFeed<T = unknown>(
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const refresh = useCallback(async () => {
-    if (!childId || childId <= 0) return;
+  useEffect(() => {
+    if (opts?.enabled === false) return;
+    if (!childId || childId <= 0) {
+      setData(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
     setLoading(true);
     setError(null);
+    // Drop the previous child's feed before the new fetch settles so
+    // callers that gate on `loading && !data` cannot leave stale cards
+    // interactive (and POST progress under the live childId).
+    setData(null);
+
+    const limit = opts?.limit ?? 8;
+    void authFetch(
+      `/api/content-bank/${category}/feed?childId=${childId}&limit=${limit}`,
+    )
+      .then(async (res) => {
+        if (cancelled) return;
+        if (!res.ok) {
+          const body = ((await safeJsonResponse(res).then((p) => (p.ok ? p.data : {})))) as { error?: string };
+          if (!cancelled) {
+            setError(body.error ?? `feed_${res.status}`);
+            setData(null);
+          }
+          return;
+        }
+        const json = (await parseApiJson<ContentBankFeedResponse<T>>(res));
+        if (!cancelled) setData(json);
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setError(e instanceof Error ? e.message : "feed_failed");
+          setData(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authFetch, category, childId, opts?.enabled, opts?.limit]);
+
+  const refresh = useCallback(async () => {
+    if (!childId || childId <= 0) {
+      setData(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    setData(null);
     try {
       const limit = opts?.limit ?? 8;
       const res = await authFetch(
@@ -62,11 +117,6 @@ export function useContentBankFeed<T = unknown>(
       setLoading(false);
     }
   }, [authFetch, category, childId, opts?.limit]);
-
-  useEffect(() => {
-    if (opts?.enabled === false) return;
-    void refresh();
-  }, [refresh, opts?.enabled]);
 
   return { data, loading, error, refresh };
 }

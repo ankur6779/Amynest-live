@@ -1926,7 +1926,7 @@ function ParentingHubPage() {
       if (!shouldRenderHubTileContent("life-skills", totalAgeMonths, isTwoPlus || earlyAccessBypass)) return null;
       return <FeatureGate reason="hub_locked" locked={isHubLocked("hub_life_skills")} journeySoft={journeySoftLock} childName={effectiveChild.name} isInfant={isInfant}>
           <ParentSupportPremiumSection id="life-skills" title={t("parent_hub.web_tiles.life-skills.title")} description={t("parent_hub.web_tiles.life-skills.description")} tryFree={tryFreeFor("hub_life_skills")} preview={lifeSkillPreview ? t("parent_hub.support.life_skill_preview", { skill: lifeSkillPreview }) : undefined} onOpen={() => markHubUsed("hub_life_skills")}>
-            <HubLazyContent><LifeSkillsZone child={{
+            <HubLazyContent><LifeSkillsZone key={effectiveChild.id} child={{
             id: effectiveChild.id,
             name: effectiveChild.name,
             age: effectiveChild.age
